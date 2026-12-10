@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>イベントお申込み｜農と発酵 Zen</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&family=Zen+Old+Mincho:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="band"><div class="in">
+  <div class="shop">農と発酵 Zen</div>
+  <h1 id="bandTitle">イベントお申込み</h1>
+  <div class="meta" id="bandMeta"></div>
+</div></header>
+<main id="app"><div class="loading">読み込み中…</div></main>
+
+<script src="lib/qrcode.js"></script>
+<script src="common.js"></script>
+<script>
+let EVENTS = [];
+let CUR = null;      // 表示中の会
+let DRAFT = null;    // 確認画面用の入力内容
+
+const $app = document.getElementById('app');
+
+function setBand(ev) {
+  document.getElementById('bandTitle').textContent = ev ? ev.title : 'イベントお申込み';
+  document.getElementById('bandMeta').textContent = ev
+    ? [fmtDateTime(ev), ev.venue, ev.fee ? '参加費 ' + yen(ev.fee) + '／席' : ''].filter(Boolean).join('　')
+    : '';
+  document.title = (ev ? ev.title + '｜' : '') + '農と発酵 Zen';
+}
+
+function pickEvent(id) {
+  if (id) return EVENTS.find(e => e.event_id === id) || null;
+  const main = EVENTS.find(e => e.is_main);
+  if (main && main.status === '受付中') return main;
+  return EVENTS.find(e => e.status === '受付中') || main || EVENTS[0] || null;
+}
+
+async function route() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  window.scrollTo(0, 0);
+  try {
+    let m;
+    if ((m = h.match(/^t-(T-[A-Z0-9]{6})$/i))) return await showTicket(m[1].toUpperCase());
+    if ((m = h.match(/^done-(E\d+-\d+)-([a-z0-9]+)$/))) return await showDone(m[1], m[2]);
+    if (!EVENTS.length) EVENTS = (await api('events')).events;
+    m = h.match(/^e-(E\d+)$/);
+    CUR = pickEvent(m && m[1]);
+    if (!CUR) { $app.innerHTML = '<div class="card">現在受付中の会はありません。</div>'; setBand(null); return; }
+    showForm();
+  } catch (e) {
+    $app.innerHTML = `<div class="alert bad">${esc(e.message)}</div>`;
+  }
+}
+
+// ───── 申込フォーム ─────
+function showForm() {
+  const ev = CUR;
+  setBand(ev);
+  let notice = '';
+  const closed = ev.status !== '受付中' || pastDeadline(ev);
+  if (ev.status === '準備中') notice = '<div class="alert warn">この会は準備中です（プレビュー表示）。まだお申込みはできません。</div>';
+  else if (ev.status === '受付終了' || pastDeadline(ev)) notice = '<div class="alert bad">この会の受付は終了しました。</div>';
+  else if (ev.left <= 0) notice = '<div class="alert bad">満席になりました。</div>';
+  else notice = `<div class="alert info">残り <b>${ev.left}</b> 席${ev.deadline ? '・申込締切 ' + esc(fmtDate(ev.deadline)) : ''}</div>`;
+
+  const d = DRAFT && DRAFT.eventId === ev.event_id ? DRAFT.form : {};
+  const today = new Date();
+  const maxSeats = Math.max(1, Math.min(ev.max_seats || 4, ev.left > 0 ? ev.left : ev.max_seats || 4));
+  const pays = ev.pays || [];
+  const others = EVENTS.filter(e => e.event_id !== ev.event_id && e.status === '受付中' && !pastDeadline(e))
+    .sort((a, b) => (a.date || '9') < (b.date || '9') ? -1 : 1);
+
+  $app.innerHTML = `
+  ${notice}
+  <form id="f" class="card" novalidate>
+    <p class="note">申込日：${today.getFullYear()}年${today.getMonth() + 1}月${today.getDate()}日</p>
+    <label class="f req">代表申込者 氏名</label><input type="text" name="name" autocomplete="name" value="${esc(d.name || '')}">
+    <label class="f req">ふりがな</label><input type="text" name="kana" value="${esc(d.kana || '')}">
+    <div class="row2">
+      <div><label class="f">郵便番号</label><input type="text" name="zip" inputmode="numeric" autocomplete="postal-code" value="${esc(d.zip || '')}"></div>
+      <div><label class="f req">連絡先電話</label><input type="tel" name="tel" autocomplete="tel" value="${esc(d.tel || '')}"></div>
+    </div>
+    <label class="f req">住所</label><input type="text" name="addr" autocomplete="street-address" value="${esc(d.addr || '')}">
+    <label class="f req">メールアドレス</label><input type="email" name="mail" autocomplete="email" autocapitalize="off" value="${esc(d.mail || '')}">
+    <p class="note">受付完了のご案内と入場チケットをお送りします。</p>
+    <div class="row2">
+      <div><label class="f">性別</label><select name="gender"><option value="">選択してください</option>${['女性', '男性', 'その他', '回答しない'].map(x => `<option${d.gender === x ? ' selected' : ''}>${x}</option>`).join('')}</select></div>
+      <div><label class="f">年代</label><select name="age"><option value="">選択してください</option>${['10代', '20代', '30代', '40代', '50代', '60代', '70代以上'].map(x => `<option${d.age === x ? ' selected' : ''}>${x}</option>`).join('')}</select></div>
+    </div>
+    <label class="f req">申込席数</label>
+    <select name="seats">${Array.from({ length: maxSeats }, (_, i) => `<option value="${i + 1}"${Number(d.seats) === i + 1 ? ' selected' : ''}>${i + 1}席</option>`).join('')}</select>
+    <div class="total" id="total"></div>
+    <div id="comps"></div>
+
+    <label class="f">Zenの会員ですか</label>
+    <div class="chips">${['会員', '非会員', 'わからない'].map(x => `<label><input type="radio" name="member" value="${x}"${d.member === x ? ' checked' : ''}>${x}</label>`).join('')}</div>
+    <div id="joinBox" class="hidden">
+      <div class="alert info" style="margin-top:10px">${esc(ev.memberText || '')}</div>
+      <label class="f">Zenの会員になりますか？</label>
+      <div class="chips">${['会員登録したい', '詳しい案内がほしい', '今回はしない'].map(x => `<label><input type="radio" name="join" value="${x}"${d.join === x ? ' checked' : ''}>${x}</label>`).join('')}</div>
+    </div>
+
+    <label class="f">このイベントをどこで知りましたか（複数可）</label>
+    <div class="chips">${['Zen店頭', 'Instagram', 'X', '出版社', '生産者から', '知人の紹介', 'その他'].map(x => `<label><input type="checkbox" name="source" value="${x}"${(d.source || []).includes(x) ? ' checked' : ''}>${x}</label>`).join('')}</div>
+    <input type="text" name="sourceOther" placeholder="その他の内容" style="margin-top:8px" value="${esc(d.sourceOther || '')}">
+
+    <label class="f">${esc(ev.qLabel || 'ご質問')}</label>
+    <textarea name="question">${esc(d.question || '')}</textarea>
+
+    <label class="f req">お支払い方法</label>
+    <div class="radio-list">${pays.map(p => `<label><input type="radio" name="pay" value="${p}"${d.pay === p || pays.length === 1 ? ' checked' : ''}><span>${PAY_LABEL[p]}<small>${esc(PAY_NOTE[p])}</small></span></label>`).join('')}</div>
+    <p class="note">このページでの決済はありません。お申込み後すぐに入場チケットをお送りします。お支払いはZen店頭（事前）または当日受付でお願いします。${ev.cashNote ? '<br>' + esc(ev.cashNote) : ''}</p>
+
+    <div class="chips" style="margin-top:14px"><label><input type="checkbox" name="receipt_needed"${d.receipt_needed ? ' checked' : ''}>領収書が必要</label></div>
+    <div id="rcBox" class="hidden">
+      <label class="f">宛名</label><input type="text" name="receipt_to" placeholder="空欄なら代表者のお名前" value="${esc(d.receipt_to || '')}">
+      <label class="f">但し書き</label><input type="text" name="receipt_note" value="${esc(d.receipt_note || 'イベント参加費として')}">
+      <p class="note">お支払いの確認後、メールでお送りします。</p>
+    </div>
+
+    <div class="chips" style="margin-top:18px"><label><input type="checkbox" name="agree"${d.agree ? ' checked' : ''}>お支払い後のキャンセル・返金はできないことに同意します</label></div>
+
+    <div id="err"></div>
+    <button class="btn big" type="submit"${closed ? ' disabled' : ''}>確認画面へ</button>
+  </form>
+  ${others.length ? `<h2>ほかの受付中の会</h2>${others.map(o => `<a class="card" style="display:block;text-decoration:none;color:inherit" href="#e-${o.event_id}"><b>${esc(o.title)}</b><br><span class="note">${esc(fmtDateTime(o))}${o.venue ? '　' + esc(o.venue) : ''}</span></a>`).join('')}` : ''}
+  `;
+
+  const f = document.getElementById('f');
+  const upd = () => {
+    const n = Number(f.seats.value);
+    document.getElementById('total').textContent = `参加費 合計 ${yen(n * ev.fee)}`;
+    const old = [...f.querySelectorAll('[name=comp]')].map(i => i.value);
+    const src = old.length ? old : (d.comps || []);
+    document.getElementById('comps').innerHTML = n > 1
+      ? `<label class="f">同伴者の氏名（未定なら空欄で大丈夫です）</label>` +
+        Array.from({ length: n - 1 }, (_, i) => `<input type="text" name="comp" placeholder="${i + 2}席目の方" style="margin-bottom:6px" value="${esc(src[i] || '')}">`).join('')
+      : '';
+    const mem = (f.querySelector('[name=member]:checked') || {}).value;
+    document.getElementById('joinBox').classList.toggle('hidden', !(ev.memberOn && (mem === '非会員' || mem === 'わからない')));
+    document.getElementById('rcBox').classList.toggle('hidden', !f.receipt_needed.checked);
+  };
+  f.addEventListener('change', upd);
+  upd();
+  f.addEventListener('submit', e => { e.preventDefault(); toConfirm(f); });
+}
+
+function readForm(f) {
+  const v = n => (f[n] && f[n].value || '').trim();
+  const r = n => (f.querySelector(`[name=${n}]:checked`) || {}).value || '';
+  const memberOpen = !document.getElementById('joinBox').classList.contains('hidden');
+  return {
+    name: v('name'), kana: v('kana'), zip: v('zip'), addr: v('addr'), tel: v('tel'), mail: v('mail'),
+    gender: v('gender'), age: v('age'), seats: Number(f.seats.value),
+    comps: [...f.querySelectorAll('[name=comp]')].map(i => i.value.trim()),
+    member: r('member'), join: memberOpen ? r('join') : '',
+    source: [...f.querySelectorAll('[name=source]:checked')].map(i => i.value), sourceOther: v('sourceOther'),
+    question: v('question'), pay: r('pay'),
+    receipt_needed: f.receipt_needed.checked, receipt_to: v('receipt_to'), receipt_note: v('receipt_note'),
+    agree: f.agree.checked
+  };
+}
+
+function toConfirm(f) {
+  const ev = CUR;
+  const d = readForm(f);
+  const errs = [];
+  if (!d.name) errs.push('氏名');
+  if (!d.kana) errs.push('ふりがな');
+  if (!d.addr) errs.push('住所');
+  if (!d.tel) errs.push('連絡先電話');
+  if (!d.mail) errs.push('メールアドレス');
+  let msg = errs.length ? `「${errs.join('」「')}」を入力してください。` : '';
+  if (d.mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.mail)) msg += 'メールアドレスの形式が正しくありません。';
+  if (!d.pay) msg += 'お支払い方法を選んでください。';
+  if (!d.agree) msg += 'キャンセル・返金についての同意にチェックしてください。';
+  if (ev.status !== '受付中') msg += 'この会は現在受付していません。';
+  else if (pastDeadline(ev)) msg += '申込締切を過ぎています。';
+  else if (d.seats > ev.left) msg += ev.left > 0 ? `残り${ev.left}席のため、${d.seats}席はお申込みできません。` : '満席です。';
+  if (msg) {
+    document.getElementById('err').innerHTML = `<div class="alert bad">${esc(msg)}</div>`;
+    return;
+  }
+  DRAFT = { eventId: ev.event_id, form: d };
+  const row = (k, v) => v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : '';
+  $app.innerHTML = `
+  <h2>お申込み内容の確認</h2>
+  <div class="card"><dl class="confirm">
+    ${row('会', ev.title)}${row('日時', fmtDateTime(ev))}${row('会場', ev.venue)}
+    ${row('氏名', d.name)}${row('ふりがな', d.kana)}${row('郵便番号', d.zip)}${row('住所', d.addr)}${row('電話', d.tel)}${row('メール', d.mail)}
+    ${row('性別', d.gender)}${row('年代', d.age)}
+    ${row('席数', d.seats + '席')}${d.seats > 1 ? row('同伴者', d.comps.map((c, i) => `${i + 2}席目：${c || '未定'}`).join('\n')) : ''}
+    ${row('参加費 合計', yen(d.seats * ev.fee))}
+    ${row('Zen会員', d.member)}${row('会員登録', d.join)}
+    ${row('知ったきっかけ', d.source.join('、') + (d.sourceOther ? '（' + d.sourceOther + '）' : ''))}
+    ${row(ev.qLabel || 'ご質問', d.question)}
+    ${row('お支払い方法', PAY_LABEL[d.pay] + '（' + PAY_NOTE[d.pay] + '）')}
+    ${d.receipt_needed ? row('領収書', `宛名：${d.receipt_to || d.name}\n但し書き：${d.receipt_note}`) : ''}
+  </dl></div>
+  <div id="err"></div>
+  <button class="btn big" id="go">この内容で申し込む</button>
+  <button class="btn big sub" id="back">修正する</button>`;
+  document.getElementById('back').onclick = () => showForm();
+  document.getElementById('go').onclick = async e => {
+    const b = e.target;
+    b.disabled = true;
+    b.textContent = '送信中…';
+    try {
+      const r = await api('apply', { eventId: ev.event_id, form: d, baseUrl: baseUrl('index.html') });
+      DRAFT = null;
+      EVENTS = [];
+      try { localStorage.setItem('zen-event-last', JSON.stringify({ id: r.id, token: r.token })); } catch (_) {}
+      location.hash = `done-${r.id}-${r.token}`;
+    } catch (err) {
+      document.getElementById('err').innerHTML = `<div class="alert bad">${esc(err.message)}</div>`;
+      b.disabled = false;
+      b.textContent = 'この内容で申し込む';
+    }
+  };
+}
+
+// ───── 完了画面 ─────
+async function showDone(id, token) {
+  $app.innerHTML = '<div class="loading">読み込み中…</div>';
+  const r = await api('application', { id, token });
+  const ev = r.event, a = r.app;
+  setBand(ev);
+  const unpaid = a.paid ? '' : `${yen(a.amount)}（${PAY_LABEL[a.pay]}）`;
+  let payBox = '';
+  if (a.state === '取消') payBox = '<div class="alert bad">このお申込みは取り消されています。</div>';
+  else if (a.paid) payBox = '<div class="alert ok">お支払いを確認済みです。</div>';
+  else if (a.pay === 'bank') payBox = `<div class="alert warn"><b>お支払い：${yen(a.amount)}（銀行振込）</b><br>振込先：${esc(ev.bank || 'メールでご案内します')}<br>振込名義：${esc(a.id.replace(/-/g, '') + ' ' + a.kana)}</div>`;
+  else payBox = `<div class="alert warn"><b>お支払い：${yen(a.amount)}（${esc(PAY_LABEL[a.pay])}）</b><br>${esc(ev.cashNote || 'Zen店頭（事前）または当日受付でお支払いください。')}<br>受付番号：${esc(a.id)}</div>`;
+  const member = ev.memberOn && (a.join === '会員登録したい' || a.join === '詳しい案内がほしい')
+    ? `<div class="card"><h3 style="margin-top:0">Zen会員のご案内</h3><p>${esc(ev.memberText || '')}</p>${ev.memberURL ? `<a class="btn" href="${esc(ev.memberURL)}" target="_blank" rel="noopener">会員登録へ進む</a>` : '<p class="note">詳しいご案内をメールでお送りします。</p>'}</div>`
+    : '';
+  $app.innerHTML = `
+  <h2>お申込みありがとうございます</h2>
+  <p>${esc(a.name)} 様、以下の内容で受け付けました。${a.mail ? `<br><b>${esc(a.mail)}</b> に受付完了メールとチケットをお送りしました。` : ''}</p>
+  ${payBox}
+  <h2>入場チケット（${a.seats}席）</h2>
+  <p class="note">1席につき1枚です。同伴の方には「リンクをコピー」または「共有文をコピー」でお送りください。当日は受付でQRコードをお見せください。この画面はブックマークしておくと便利です。</p>
+  ${r.tickets.map(t => ticketHtml(ev, t, { seats: a.seats, share: true, unpaid })).join('')}
+  ${member}
+  <p style="text-align:center"><a href="#e-${ev.event_id}">申込ページへ戻る</a></p>`;
+}
+
+// ───── チケット1枚 ─────
+async function showTicket(tid) {
+  $app.innerHTML = '<div class="loading">読み込み中…</div>';
+  const r = await api('ticket', { ticketId: tid });
+  setBand(r.event);
+  $app.innerHTML = `
+  <p class="note" style="text-align:center">当日は受付でこの画面のQRコードをお見せください。</p>
+  ${ticketHtml(r.event, r.ticket, { seats: r.ticket.seats, share: true })}
+  `;
+}
+
+window.addEventListener('hashchange', route);
+route();
+</script>
+</body>
+</html>

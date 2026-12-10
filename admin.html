@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>管理画面｜Zen イベント</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;700&family=Zen+Old+Mincho:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<style>
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; max-width: 1200px; margin: 0 auto; padding: 10px 16px 0; }
+  .tabs button { font: inherit; border: 1px solid var(--line); border-bottom: none; background: var(--card); color: var(--text); padding: 8px 14px; border-radius: 8px 8px 0 0; cursor: pointer; }
+  .tabs button.on { background: var(--kaki); color: #fff; border-color: var(--kaki); }
+  .topbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .topbar select { width: auto; min-width: 240px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .stat .k { font-size: 12px; color: var(--mute); }
+  .stat .v { font-size: 20px; font-weight: bold; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 4px; }
+  .bar i { display: block; height: 100%; background: var(--kaki); }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+  .filters select, .filters input { width: auto; font-size: 14px; padding: 6px 8px; }
+  .chipbtn { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
+  .chipbtn.on { background: var(--soy); color: #fff; border-color: var(--soy); }
+  table.list td select, table.list td input { font-size: 13px; padding: 4px 6px; }
+  table.list tr.cancel td { opacity: .45; }
+  .namebtn { background: none; border: none; padding: 0; font: inherit; color: var(--kaki); cursor: pointer; text-align: left; font-weight: bold; }
+  .tablewrap { overflow-x: auto; }
+  #detail { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; overflow-y: auto; padding: 20px 10px; }
+  #detail .card { max-width: 720px; margin: 0 auto; }
+  .scanbox { position: relative; max-width: 420px; margin: 0 auto; }
+  .scanbox video { width: 100%; border-radius: 10px; background: #000; }
+  .result { font-size: 18px; padding: 16px; border-radius: 10px; margin: 12px 0; }
+  .result.ok { background: #e3f3e8; color: var(--ok); }
+  .result.bad { background: #fde8e6; color: var(--bad); }
+  .result.warn { background: #fff3cd; color: #6b4e00; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+  .igpost { width: 320px; height: 320px; margin: 0 auto; background: var(--soy); color: #f6efe6; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; border-radius: 6px; }
+  .igpost .t { font-family: var(--serif); font-size: 20px; line-height: 1.4; }
+  .igpost .d { font-size: 14px; }
+  .igpost .q { align-self: flex-end; background: #fff; padding: 4px; border-radius: 4px; }
+  pre.mail { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-family: inherit; font-size: 13px; }
+  .pays label { margin-right: 10px; }
+</style>
+</head>
+<body>
+<header class="band"><div class="in" style="max-width:1200px">
+  <div class="shop">農と発酵 Zen ／ 管理画面</div>
+  <h1 id="bandTitle">イベント管理</h1>
+  <div class="meta" id="bandMeta"></div>
+</div></header>
+<nav class="tabs hidden" id="tabs">
+  <button data-tab="list">申込一覧</button>
+  <button data-tab="entry">入場受付</button>
+  <button data-tab="proxy">代理入力</button>
+  <button data-tab="setup">会の設定・告知</button>
+</nav>
+<main class="wide" id="app"><div class="loading">読み込み中…</div></main>
+<div id="detail" class="hidden"></div>
+
+<script src="lib/qrcode.js"></script>
+<script src="lib/jsQR.js"></script>
+<script src="common.js"></script>
+<script>
+const $app = document.getElementById('app');
+let PASS = localStorage.getItem('zen-event-pass') || '';
+let DB = null;
+let CUR_ID = localStorage.getItem('zen-event-cur') || '';
+let TAB = 'list';
+const FILTER = { cat: 'すべて', q: '', pay: 'all', mem: 'all', cancel: false };
+
+async function adm(action, data) {
+  try {
+    return await api(action, Object.assign({ pass: PASS, baseUrl: baseUrl('index.html') }, data || {}));
+  } catch (e) {
+    if (e.auth) { localStorage.removeItem('zen-event-pass'); PASS = ''; showLogin('パスワードが違います'); }
+    throw e;
+  }
+}
+
+function showLogin(msg) {
+  document.getElementById('tabs').classList.add('hidden');
+  $app.innerHTML = `<div class="card" style="max-width:420px;margin:30px auto">
+    <h2 style="margin-top:0">管理画面にログイン</h2>
+    ${msg ? `<div class="alert bad">${esc(msg)}</div>` : ''}
+    <form id="lf"><label class="f">管理パスワード</label><input type="password" name="p" autocomplete="current-password">
+    <button class="btn big">ログイン</button></form>
+    <p class="note">パスワードは、スプレッドシートの Apps Script「プロジェクトの設定 → スクリプト プロパティ」の ADMIN_PASS です。</p></div>`;
+  document.getElementById('lf').onsubmit = async e => {
+    e.preventDefault();
+    PASS = e.target.p.value.trim();
+    try {
+      await api('login', { pass: PASS });
+      localStorage.setItem('zen-event-pass', PASS);
+      await reload();
+    } catch (err) { showLogin(err.message); }
+  };
+}
+
+async function reload() {
+  const r = await adm('load');
+  DB = { events: r.events, apps: r.apps, tickets: r.tickets, mails: r.mails };
+  if (!DB.events.find(e => e.event_id === CUR_ID)) {
+    CUR_ID = (DB.events.find(e => e.is_main) || DB.events[0] || {}).event_id || '';
+  }
+  document.getElementById('tabs').classList.remove('hidden');
+  render();
+}
+
+function cur() { return DB.events.find(e => e.event_id === CUR_ID); }
+function sortedEvents() {
+  return DB.events.slice().sort((a, b) => (b.is_main - a.is_main) || ((a.date || '9999') < (b.date || '9999') ? -1 : (a.date || '9999') > (b.date || '9999') ? 1 : 0));
+}
+function appsOf(id, withCancel) { return DB.apps.filter(a => a.event_id === id && (withCancel || a.state !== '取消')); }
+function ticketsOf(appId) { return DB.tickets.filter(t => t.application_id === appId && t.state !== '取消'); }
+
+function render() {
+  const ev = cur();
+  document.getElementById('bandTitle').textContent = ev ? ev.title : 'イベント管理';
+  document.getElementById('bandMeta').textContent = ev ? [fmtDateTime(ev), ev.venue, '参加費 ' + yen(ev.fee), ev.status].filter(Boolean).join('　') : '';
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB));
+  if (TAB !== 'entry') stopScan();
+  const top = `<div class="topbar">
+    <b>表示中の会</b>
+    <select id="evSel">${sortedEvents().map(e => `<option value="${e.event_id}"${e.event_id === CUR_ID ? ' selected' : ''}>${e.is_main ? '★ ' : ''}${esc(fmtDateShort(e.date))} ${esc(e.title)}（${esc(e.status)}）</option>`).join('')}</select>
+    <button class="btn sub small" id="newEv">＋ 新しい会をつくる</button>
+    <button class="btn sub small" id="rl">最新にする</button>
+    <a class="btn sub small" href="index.html#e-${esc(CUR_ID)}" target="_blank">申込ページを開く</a>
+  </div>`;
+  $app.innerHTML = top + '<div id="body"></div>';
+  document.getElementById('evSel').onchange = e => { CUR_ID = e.target.value; localStorage.setItem('zen-event-cur', CUR_ID); render(); };
+  document.getElementById('rl').onclick = () => reload().then(() => toast('最新にしました'));
+  document.getElementById('newEv').onclick = async () => {
+    const r = await adm('createEvent', { fromId: CUR_ID });
+    CUR_ID = r.event_id; localStorage.setItem('zen-event-cur', CUR_ID); TAB = 'setup';
+    await reload(); toast('新しい会をつくりました（準備中）');
+  };
+  if (!ev) { document.getElementById('body').innerHTML = '<p>会がありません。「＋ 新しい会をつくる」から作ってください。</p>'; return; }
+  ({ list: renderList, entry: renderEntry, proxy: renderProxy, setup: renderSetup })[TAB](ev);
+}
+
+document.getElementById('tabs').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  TAB = b.dataset.tab; render();
+};
+
+// ───────── 申込一覧 ─────────
+function renderList(ev) {
+  const apps = appsOf(ev.event_id);
+  const paid = apps.filter(a => a.paid), unpaid = apps.filter(a => !a.paid);
+  const seats = l => l.reduce((s, a) => s + Number(a.seats), 0);
+  const paidSeats = seats(paid);
+  const ids = new Set(apps.map(a => a.id));
+  const tks = DB.tickets.filter(t => ids.has(t.application_id) && t.state !== '取消');
+  const used = tks.filter(t => t.used_at).length;
+  const wish = apps.filter(a => a.join === '会員登録したい' || a.join === '詳しい案内がほしい').length;
+  const all = appsOf(ev.event_id, FILTER.cancel);
+  const cnt = c => all.filter(a => c === 'すべて' || a.cat === c).length;
+  const q = FILTER.q.toLowerCase();
+  const rows = all.filter(a =>
+    (FILTER.cat === 'すべて' || a.cat === FILTER.cat) &&
+    (!q || [a.name, a.kana, a.mail, a.note, a.maker, a.id, a.tel].join(' ').toLowerCase().includes(q)) &&
+    (FILTER.pay === 'all' || (FILTER.pay === 'paid' ? a.paid : !a.paid)) &&
+    (FILTER.mem === 'all' || (FILTER.mem === 'wish' ? (a.join === '会員登録したい' || a.join === '詳しい案内がほしい') : FILTER.mem === 'member' ? a.member === '会員' : a.member === '非会員'))
+  );
+  document.getElementById('body').innerHTML = `
+  <div class="stats">
+    <div class="stat"><div class="k">申込件数</div><div class="v">${apps.length}件 ／ ${seats(apps)}席</div></div>
+    <div class="stat"><div class="k">残席</div><div class="v">${ev.cap - seats(apps)}席</div><div class="bar"><i style="width:${Math.min(100, seats(apps) / (ev.cap || 1) * 100)}%"></i></div><div class="k">定員 ${ev.cap}席</div></div>
+    <div class="stat"><div class="k">支払済み</div><div class="v">${paid.length}件 ／ ${paidSeats}席</div></div>
+    <div class="stat"><div class="k">未払い</div><div class="v">${unpaid.length}件 ／ ${seats(unpaid)}席</div><div class="k">${yen(unpaid.reduce((s, a) => s + Number(a.amount), 0))}</div></div>
+    <div class="stat"><div class="k">売上（支払済）</div><div class="v">${yen(paid.reduce((s, a) => s + Number(a.amount), 0))}</div></div>
+    <div class="stat"><div class="k">入場済み</div><div class="v">${used} ／ ${tks.length}</div></div>
+    <div class="stat"><div class="k">入会・案内希望</div><div class="v">${wish}件</div></div>
+  </div>
+  <div class="filters">${['すべて', ...CATS].map(c => `<button class="chipbtn${FILTER.cat === c ? ' on' : ''}" data-cat="${c}">${c}（${cnt(c)}）</button>`).join('')}</div>
+  <div class="filters">
+    <input type="text" id="fq" placeholder="氏名・ふりがな・メール・備考で検索" value="${esc(FILTER.q)}" style="min-width:240px">
+    <select id="fpay"><option value="all">支払い：すべて</option><option value="paid"${FILTER.pay === 'paid' ? ' selected' : ''}>支払済</option><option value="unpaid"${FILTER.pay === 'unpaid' ? ' selected' : ''}>未払い</option></select>
+    <select id="fmem"><option value="all">会員：すべて</option><option value="wish"${FILTER.mem === 'wish' ? ' selected' : ''}>入会・案内希望</option><option value="member"${FILTER.mem === 'member' ? ' selected' : ''}>会員</option><option value="non"${FILTER.mem === 'non' ? ' selected' : ''}>非会員</option></select>
+    <label style="font-size:14px"><input type="checkbox" id="fcan"${FILTER.cancel ? ' checked' : ''}> 取消も表示</label>
+    <button class="btn small" id="addProxy">＋ 代理で申込みを入力</button>
+    <button class="btn sub small" id="csv">CSVダウンロード</button>
+  </div>
+  <div class="tablewrap"><table class="list">
+    <tr><th>申込日</th><th>氏名</th><th>席</th><th>支払い</th><th>区分</th><th>備考</th><th>入場</th></tr>
+    ${rows.map(a => {
+      const t = ticketsOf(a.id);
+      const tags = [a.via ? `<span class="tag">${esc(a.via)}</span>` : '', a.pay === 'free' ? '<span class="tag kaki">招待</span>' : '',
+        a.join === '会員登録したい' ? '<span class="tag ok">入会希望</span>' : a.join === '詳しい案内がほしい' ? '<span class="tag ok">案内希望</span>' : '',
+        a.state === '取消' ? '<span class="tag gray">取消</span>' : ''].join('');
+      return `<tr class="${a.state === '取消' ? 'cancel' : ''}">
+        <td>${esc(fmtStamp(a.created_at).split(' ')[0])}<br><span class="note">${esc(a.id)}</span></td>
+        <td><button class="namebtn" data-open="${a.id}">${esc(a.name)}</button><br><span class="note">${esc(a.kana)}</span> ${tags}</td>
+        <td>${a.seats}</td>
+        <td>${a.paid ? `<span class="tag ok">支払済</span><br><span class="note">${esc(PAY_LABEL[a.pay])}</span>` : `<span class="tag warn">未払い</span><br><span class="note">${esc(PAY_LABEL[a.pay])} ${yen(a.amount)}</span>${a.state !== '取消' ? `<br><button class="btn ok small" data-pay="${a.id}">支払い確認</button>` : ''}`}</td>
+        <td><select data-cat-of="${a.id}">${CATS.map(c => `<option${a.cat === c ? ' selected' : ''}>${c}</option>`).join('')}</select>
+          ${a.cat === '生産者関係' ? `<select data-maker-of="${a.id}"><option value="">蔵元を選ぶ</option>${MAKERS.map(m => `<option${a.maker === m ? ' selected' : ''}>${m}</option>`).join('')}</select>` : ''}</td>
+        <td><input type="text" data-note-of="${a.id}" value="${esc(a.note)}"></td>
+        <td>${t.filter(x => x.used_at).length}/${t.length}</td></tr>`;
+    }).join('') || '<tr><td colspan="7" class="note">該当する申込はありません</td></tr>'}
+  </table></div>`;
+
+  document.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { FILTER.cat = b.dataset.cat; render(); });
+  const fq = document.getElementById('fq');
+  fq.oninput = () => { FILTER.q = fq.value; clearTimeout(fq._t); fq._t = setTimeout(() => { render(); const n = document.getElementById('fq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); };
+  document.getElementById('fpay').onchange = e => { FILTER.pay = e.target.value; render(); };
+  document.getElementById('fmem').onchange = e => { FILTER.mem = e.target.value; render(); };
+  document.getElementById('fcan').onchange = e => { FILTER.cancel = e.target.checked; render(); };
+  document.getElementById('addProxy').onclick = () => { TAB = 'proxy'; render(); };
+  document.getElementById('csv').onclick = () => downloadCsv(ev);
+  document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openDetail(b.dataset.open));
+  document.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => confirmPay(b.dataset.pay));
+  document.querySelectorAll('[data-cat-of]').forEach(s => s.onchange = () => saveField(s.dataset.catOf, { cat: s.value }, true));
+  document.querySelectorAll('[data-maker-of]').forEach(s => s.onchange = () => saveField(s.dataset.makerOf, { maker: s.value }));
+  document.querySelectorAll('[data-note-of]').forEach(s => s.onchange = () => saveField(s.dataset.noteOf, { note: s.value }));
+}
+
+async function saveField(id, fields, rerender) {
+  try {
+    await adm('updateApp', { id, fields });
+    Object.assign(DB.apps.find(a => a.id === id), fields);
+    toast('保存しました');
+    if (rerender) render();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function confirmPay(id) {
+  const a = DB.apps.find(x => x.id === id);
+  const ev = DB.events.find(e => e.event_id === a.event_id);
+  const pays = ev.pays.map(p => `${PAY_LABEL[p]}`).join('／');
+  if (!confirm(`${a.name} 様（${a.seats}席・${yen(a.amount)}）の支払いを確認済みにしますか？\n支払い方法：${PAY_LABEL[a.pay]}\n${a.mail ? 'お支払い確認メール' + (a.receipt_needed ? '（領収書PDF付き）' : '') + 'を送ります。' : ''}`)) return;
+  try {
+    const r = await adm('confirmPay', { id });
+    await reload();
+    toast('支払い済みにしました' + (r.mailed && r.mailed !== 'OK' ? '（' + r.mailed + '）' : ''));
+    if (!document.getElementById('detail').classList.contains('hidden')) openDetail(id);
+  } catch (e) { toast(e.message, true); }
+}
+
+function openDetail(id) {
+  const a = DB.apps.find(x => x.id === id);
+  const ev = DB.events.find(e => e.event_id === a.event_id);
+  const t = ticketsOf(a.id);
+  const mails = DB.mails.filter(m => m.application_id === a.id);
+  const row = (k, v) => `<dt>${k}</dt><dd>${esc(v || '')}</dd>`;
+  const box = document.getElementById('detail');
+  box.innerHTML = `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">${esc(a.name)} 様 <span class="note">${esc(a.id)}</span></h2><button class="btn gray small" id="dclose">閉じる</button></div>
+    ${a.state === '取消' ? '<div class="alert bad">この申込は取り消されています</div>' : ''}
+    <dl class="confirm" style="margin-top:12px">
+      ${row('申込日時', fmtStamp(a.created_at))}${row('受付方法', a.via || 'Web')}${row('ふりがな', a.kana)}${row('郵便番号', a.zip)}${row('住所', a.addr)}${row('電話', a.tel)}${row('メール', a.mail)}
+      ${row('性別', a.gender)}${row('年代', a.age)}${row('席数', a.seats + '席')}
+      ${row('Zen会員', a.member)}${row('会員登録', a.join)}${row('知ったきっかけ', (a.source || []).join('、') + (a.sourceOther ? '（' + a.sourceOther + '）' : ''))}
+      ${row(ev.qLabel || '質問', a.question)}
+      ${row('支払い', (a.paid ? '支払済 ' + fmtStamp(a.paid_at) + (a.paid_by ? '（' + a.paid_by + '）' : '') : '未払い') + '・' + PAY_LABEL[a.pay] + '・' + yen(a.amount))}
+      ${row('領収書', a.receipt_needed ? `宛名：${a.receipt_to || a.name}／但し書き：${a.receipt_note}${a.receipt_no ? '／' + a.receipt_no : '（支払い確認後に発行）'}` : '不要')}
+    </dl>
+    ${a.seats > 1 && a.state !== '取消' ? `<h3>同伴者の氏名（変更するとチケットの宛名も変わります）</h3>
+      <div id="compEdit">${Array.from({ length: a.seats - 1 }, (_, i) => `<input type="text" style="margin-bottom:6px" placeholder="${i + 2}席目（未定）" value="${esc((a.comps || [])[i] || '')}">`).join('')}</div>
+      <button class="btn small" id="saveComps">同伴者名を保存</button>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+      ${!a.paid && a.state !== '取消' ? `<button class="btn ok" id="dpay">支払い確認</button>` : ''}
+      ${a.mail && a.state !== '取消' ? `<button class="btn sub" id="dmail">案内メールを再送する</button>` : ''}
+      ${a.state !== '取消' ? `<button class="btn danger" id="dcancel">この申込を取り消す</button>` : ''}
+    </div>
+    <h3>入場チケット</h3>
+    ${t.map(x => ticketHtml(ev, x, { seats: a.seats, share: true }) + (x.used_at ? `<p style="text-align:center"><button class="btn sub small" data-undo="${x.ticket_id}">入場を取り消す</button></p>` : '')).join('') || '<p class="note">チケットはありません</p>'}
+    <h3>送ったメール（${mails.length}通）</h3>
+    ${mails.map(m => `<details><summary>${esc(fmtStamp(m.sent_at))} ${esc(m.subject)} ${m.receipt_no ? '<span class="tag">領収書付き</span>' : ''} ${m.result !== 'OK' ? `<span class="tag warn">${esc(m.result)}</span>` : ''}</summary><pre class="mail">${esc(m.body)}</pre></details>`).join('') || '<p class="note">まだありません</p>'}
+  </div>`;
+  box.classList.remove('hidden');
+  box.onclick = e => { if (e.target === box) box.classList.add('hidden'); };
+  document.getElementById('dclose').onclick = () => box.classList.add('hidden');
+  const g = i => document.getElementById(i);
+  if (g('dpay')) g('dpay').onclick = () => confirmPay(a.id);
+  if (g('dmail')) g('dmail').onclick = async () => {
+    if (!confirm(`${a.mail} に、今の状態（${a.paid ? '支払済' : '未払い'}）の案内メールを再送しますか？`)) return;
+    try { const r = await adm('resendMail', { id: a.id }); await reload(); openDetail(a.id); toast(r.mailed === 'OK' ? '送りました' : r.mailed, r.mailed !== 'OK'); } catch (e) { toast(e.message, true); }
+  };
+  if (g('dcancel')) g('dcancel').onclick = async () => {
+    if (!confirm(`${a.name} 様の申込（${a.seats}席）を取り消しますか？\nチケットは使えなくなり、席が空きます。メールは送りません。`)) return;
+    try { await adm('cancelApp', { id: a.id }); await reload(); openDetail(a.id); toast('取り消しました'); } catch (e) { toast(e.message, true); }
+  };
+  if (g('saveComps')) g('saveComps').onclick = async () => {
+    const comps = [...document.querySelectorAll('#compEdit input')].map(i => i.value.trim());
+    try { await adm('updateApp', { id: a.id, fields: { comps } }); await reload(); openDetail(a.id); toast('保存しました'); } catch (e) { toast(e.message, true); }
+  };
+  box.querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => {
+    if (!confirm('このチケットの入場記録を取り消しますか？')) return;
+    try { await adm('undoCheckin', { ticketId: b.dataset.undo }); await reload(); openDetail(a.id); } catch (e) { toast(e.message, true); }
+  });
+}
+
+function downloadCsv(ev) {
+  const cols = [['申込ID', 'id'], ['状態', 'state'], ['申込日時', 'created_at'], ['受付方法', a => a.via || 'Web'], ['氏名', 'name'], ['ふりがな', 'kana'], ['郵便番号', 'zip'], ['住所', 'addr'],
+    ['電話', 'tel'], ['メール', 'mail'], ['性別', 'gender'], ['年代', 'age'], ['席数', 'seats'], ['同伴者', a => (a.comps || []).join('|')], ['Zen会員', 'member'], ['会員登録', 'join'],
+    ['知ったきっかけ', a => (a.source || []).join('|')], ['その他', 'sourceOther'], ['質問', 'question'], ['支払い方法', a => PAY_LABEL[a.pay]], ['金額', 'amount'], ['支払済', a => a.paid ? '済' : '未'],
+    ['支払日時', 'paid_at'], ['領収書', a => a.receipt_needed ? '要' : ''], ['宛名', 'receipt_to'], ['但し書き', 'receipt_note'], ['領収書番号', 'receipt_no'], ['区分', 'cat'], ['蔵元', 'maker'], ['備考', 'note'],
+    ['入場済み', a => ticketsOf(a.id).filter(t => t.used_at).length + '/' + ticketsOf(a.id).length]];
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [cols.map(c => q(c[0])).join(',')].concat(appsOf(ev.event_id, true).map(a => cols.map(c => q(typeof c[1] === 'function' ? c[1](a) : a[c[1]])).join(',')));
+  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `申込一覧_${ev.event_id}_${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+}
+
+// ───────── 入場受付 ─────────
+let STREAM = null, SCAN_LOCK = false;
+function renderEntry(ev) {
+  const ids = new Set(appsOf(ev.event_id).map(a => a.id));
+  const tks = DB.tickets.filter(t => ids.has(t.application_id) && t.state !== '取消');
+  document.getElementById('body').innerHTML = `
+  <div class="grid2" style="margin-top:12px">
+    <div class="card">
+      <h3 style="margin-top:0">QRコードを読む</h3>
+      <div class="scanbox"><video id="vid" playsinline muted class="hidden"></video><canvas id="cv" class="hidden"></canvas></div>
+      <button class="btn big" id="camBtn">カメラを起動</button>
+      <h3>チケットIDで入力</h3>
+      <form id="cf" style="display:flex;gap:8px"><input type="text" id="code" placeholder="例 AB12CD（T- は省略可）" autocapitalize="characters" autocomplete="off"><button class="btn">入場処理</button></form>
+    </div>
+    <div>
+      <div class="stats" style="margin-top:0"><div class="stat"><div class="k">入場済み</div><div class="v">${tks.filter(t => t.used_at).length} ／ ${tks.length}</div></div>
+      <div class="stat"><div class="k">未払いの申込</div><div class="v">${appsOf(ev.event_id).filter(a => !a.paid).length}件</div></div></div>
+      <div id="res"><p class="note">QRを読むか、IDを入力してください。</p></div>
+    </div>
+  </div>`;
+  document.getElementById('cf').onsubmit = e => { e.preventDefault(); doCheckin(document.getElementById('code').value); };
+  document.getElementById('camBtn').onclick = () => STREAM ? stopScan(true) : startScan();
+}
+
+async function startScan() {
+  const v = document.getElementById('vid');
+  try {
+    STREAM = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+  } catch (e) { toast('カメラを使えませんでした：' + e.message, true); return; }
+  v.srcObject = STREAM; v.classList.remove('hidden'); await v.play();
+  document.getElementById('camBtn').textContent = 'カメラを止める';
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d', { willReadFrequently: true });
+  const tick = () => {
+    if (!STREAM) return;
+    if (v.readyState === v.HAVE_ENOUGH_DATA && !SCAN_LOCK) {
+      cv.width = v.videoWidth; cv.height = v.videoHeight;
+      ctx.drawImage(v, 0, 0);
+      const img = ctx.getImageData(0, 0, cv.width, cv.height);
+      const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+      if (code && code.data) {
+        SCAN_LOCK = true;
+        if (navigator.vibrate) navigator.vibrate(100);
+        doCheckin(code.data).finally(() => setTimeout(() => { SCAN_LOCK = false; }, 2500));
+      }
+    }
+    requestAnimationFrame(tick);
+  };
+  tick();
+}
+function stopScan(rerender) {
+  if (STREAM) { STREAM.getTracks().forEach(t => t.stop()); STREAM = null; }
+  if (rerender) render();
+}
+
+async function doCheckin(code, extra) {
+  const res = document.getElementById('res');
+  res.innerHTML = '<div class="loading">確認中…</div>';
+  try {
+    const r = await adm('checkin', Object.assign({ code, eventId: CUR_ID }, extra || {}));
+    const i = r.info || {};
+    const who = i.name ? `<b>${esc(i.holder || '同伴者（未定）')}</b> 様<br><span style="font-size:15px">${esc(i.name)} 様のグループ・${i.seat_no}席目／全${i.seats}席（${esc(i.app_id)}）</span>` : '';
+    const ev = cur();
+    const map = {
+      ok: ['ok', `入場OK<br>${who}`],
+      notfound: ['bad', `該当するチケットがありません ${esc(i.ticket_id || r.ticket_id || code)}`],
+      otherevent: ['bad', `別の会のチケットです（${esc(i.event_title)}）<br>${who}`],
+      used: ['bad', `入場済みです（${esc(fmtStamp(i.used_at))}）<br>${who}`],
+      cancelled: ['bad', `取り消された申込のチケットです<br>${who}`],
+      unpaid: ['warn', `未払いです：<b>${yen(i.amount)}</b>（${esc(PAY_LABEL[i.pay])}）<br>${who}`]
+    };
+    const [cls, html] = map[r.result];
+    res.innerHTML = `<div class="result ${cls}">${html}</div>` + (r.result === 'unpaid' ? `
+      <div class="card"><b>お支払いを受けてから入場</b>
+      <div class="chips" style="margin:8px 0">${ev.pays.map(p => `<label><input type="radio" name="pp" value="${p}"${p === i.pay ? ' checked' : ''}>${PAY_LABEL[p]}</label>`).join('')}</div>
+      <button class="btn ok" id="payIn">${yen(i.amount)} 受け取って入場</button>
+      <button class="btn sub" id="forceIn">未払いのまま入場</button></div>` : '');
+    if (r.result === 'unpaid') {
+      document.getElementById('payIn').onclick = () => doCheckin(i.ticket_id, { payNow: true, pay: (document.querySelector('[name=pp]:checked') || {}).value });
+      document.getElementById('forceIn').onclick = () => { if (confirm('未払いのまま入場させますか？（支払いは未払いのまま残ります）')) doCheckin(i.ticket_id, { force: true }); };
+    }
+    if (r.result === 'ok') {
+      reload().then(() => { if (TAB === 'entry') { const keep = res.innerHTML; render(); document.getElementById('res').innerHTML = keep; if (STREAM) {} } });
+    }
+    document.getElementById('code') && (document.getElementById('code').value = '');
+  } catch (e) {
+    res.innerHTML = `<div class="result bad">${esc(e.message)}</div>`;
+  }
+}
+
+// ───────── 代理入力 ─────────
+function renderProxy(ev) {
+  const pays = ev.pays.concat(['free']);
+  document.getElementById('body').innerHTML = `
+  <form id="pf" class="card" style="max-width:760px;margin-top:12px">
+    <h2 style="margin-top:0">代理で申込みを入力（${esc(ev.title)}）</h2>
+    <p class="note">電話・店頭などで受けた申込みを入力します。準備中・受付終了・締切後でも登録できます（定員は超えられません）。残り ${ev.cap - appsOf(ev.event_id).reduce((s, a) => s + Number(a.seats), 0)} 席。</p>
+    <div class="row2">
+      <div><label class="f">受付方法</label><select name="via">${['電話', '店頭', 'メール', 'LINE・SNS', 'その他'].map(x => `<option>${x}</option>`).join('')}</select></div>
+      <div><label class="f">お支払い状況</label><select name="paid"><option value="">支払い待ち</option><option value="1">支払い済み</option></select></div>
+      <div><label class="f">区分</label><select name="cat">${CATS.map(c => `<option>${c}</option>`).join('')}</select></div>
+      <div><label class="f">蔵元（生産者関係のとき）</label><select name="maker"><option value=""></option>${MAKERS.map(m => `<option>${m}</option>`).join('')}</select></div>
+    </div>
+    <label class="f">備考</label><input type="text" name="note">
+    <hr style="border:none;border-top:1px solid var(--line);margin:18px 0">
+    <label class="f req">氏名</label><input type="text" name="name">
+    <div class="row2">
+      <div><label class="f">ふりがな</label><input type="text" name="kana"></div>
+      <div><label class="f">電話</label><input type="tel" name="tel"></div>
+      <div><label class="f">郵便番号</label><input type="text" name="zip"></div>
+      <div><label class="f">メールアドレス</label><input type="email" name="mail" autocapitalize="off"></div>
+    </div>
+    <label class="f">住所</label><input type="text" name="addr">
+    <div class="row2">
+      <div><label class="f">性別</label><select name="gender"><option value=""></option>${['女性', '男性', 'その他', '回答しない'].map(x => `<option>${x}</option>`).join('')}</select></div>
+      <div><label class="f">年代</label><select name="age"><option value=""></option>${['10代', '20代', '30代', '40代', '50代', '60代', '70代以上'].map(x => `<option>${x}</option>`).join('')}</select></div>
+      <div><label class="f req">席数</label><select name="seats">${Array.from({ length: ev.max_seats || 4 }, (_, i) => `<option value="${i + 1}">${i + 1}席</option>`).join('')}</select></div>
+      <div><label class="f">Zen会員</label><select name="member"><option value=""></option>${['会員', '非会員', 'わからない'].map(x => `<option>${x}</option>`).join('')}</select></div>
+    </div>
+    <div id="pcomps"></div>
+    <label class="f">会員登録</label><select name="join"><option value=""></option>${['会員登録したい', '詳しい案内がほしい', '今回はしない'].map(x => `<option>${x}</option>`).join('')}</select>
+    <label class="f">${esc(ev.qLabel || '質問')}</label><textarea name="question"></textarea>
+    <label class="f req">お支払い方法</label>
+    <div class="chips">${pays.map((p, i) => `<label><input type="radio" name="pay" value="${p}"${i === 0 ? ' checked' : ''}>${PAY_LABEL[p]}</label>`).join('')}</div>
+    <p class="note">「招待（無料）」は支払い済み扱い・0円・領収書なしになります。</p>
+    <div class="chips" style="margin-top:10px"><label><input type="checkbox" name="receipt_needed">領収書が必要</label><label><input type="checkbox" name="sendMail" checked>申込者にメールを送る</label></div>
+    <div class="row2"><div><label class="f">領収書の宛名</label><input type="text" name="receipt_to"></div><div><label class="f">但し書き</label><input type="text" name="receipt_note" value="イベント参加費として"></div></div>
+    <div id="perr"></div>
+    <button class="btn big" id="psub">この内容で登録する</button>
+  </form>`;
+  const f = document.getElementById('pf');
+  const upd = () => {
+    const n = Number(f.seats.value);
+    const old = [...f.querySelectorAll('[name=comp]')].map(i => i.value);
+    document.getElementById('pcomps').innerHTML = n > 1 ? `<label class="f">同伴者の氏名（未定は空欄）</label>` + Array.from({ length: n - 1 }, (_, i) => `<input type="text" name="comp" style="margin-bottom:6px" placeholder="${i + 2}席目" value="${esc(old[i] || '')}">`).join('') : '';
+    const free = (f.querySelector('[name=pay]:checked') || {}).value === 'free';
+    const paid = free || f.paid.value === '1';
+    document.getElementById('psub').textContent = paid ? 'この内容で登録する（支払い済み）' : 'この内容で登録する（支払い待ち）';
+  };
+  f.addEventListener('change', upd); upd();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const v = n => (f[n].value || '').trim();
+    const form = {
+      via: v('via'), paid: f.paid.value === '1', cat: v('cat'), maker: v('maker'), note: v('note'),
+      name: v('name'), kana: v('kana'), tel: v('tel'), zip: v('zip'), mail: v('mail'), addr: v('addr'), gender: v('gender'), age: v('age'),
+      seats: Number(f.seats.value), comps: [...f.querySelectorAll('[name=comp]')].map(i => i.value.trim()), member: v('member'), join: v('join'),
+      question: v('question'), pay: (f.querySelector('[name=pay]:checked') || {}).value, receipt_needed: f.receipt_needed.checked,
+      receipt_to: v('receipt_to'), receipt_note: v('receipt_note'), sendMail: f.sendMail.checked, source: []
+    };
+    if (!form.name) { document.getElementById('perr').innerHTML = '<div class="alert bad">氏名を入力してください</div>'; return; }
+    const b = document.getElementById('psub'); b.disabled = true;
+    try {
+      const r = await adm('proxyApply', { eventId: ev.event_id, form });
+      await reload();
+      TAB = 'list'; render(); openDetail(r.id);
+      toast('登録しました' + (r.mailed ? '（メール：' + r.mailed + '）' : ''));
+    } catch (err) {
+      document.getElementById('perr').innerHTML = `<div class="alert bad">${esc(err.message)}</div>`;
+      b.disabled = false;
+    }
+  };
+}
+
+// ───────── 会の設定・告知 ─────────
+function applyUrl(ev) { return ev.url || baseUrl('index.html') + '#e-' + ev.event_id; }
+function caption(ev) {
+  const L = ['【イベントのお知らせ】', ev.title, ''];
+  if (ev.msg) L.push(ev.msg, '');
+  L.push('■日時 ' + fmtDateTime(ev));
+  if (ev.venue) L.push('■会場 ' + ev.venue);
+  L.push('■参加費 ' + yen(ev.fee) + '（店頭または当日払い）');
+  L.push('■お支払い ' + ev.pays.map(p => PAY_LABEL[p]).join('・'));
+  if (ev.cap) L.push('■定員 ' + ev.cap + '名');
+  if (ev.deadline) L.push('■申込締切 ' + fmtDate(ev.deadline));
+  L.push('■お申込み プロフィールのリンクから');
+  if (ev.tags) L.push('', ev.tags);
+  return L.join('\n');
+}
+function previewMail(ev, paidMail) {
+  const a = { id: ev.event_id + '-001', name: '山田 花子', kana: 'やまだ はなこ', seats: 2, amount: 2 * ev.fee, pay: ev.pays[0] || 'cash', paid: !!paidMail, join: '会員登録したい' };
+  const tk = baseUrl('index.html') + '#t-T-XXXXXX';
+  const map = { '{氏名}': a.name, '{会名}': ev.title, '{日時}': fmtDateTime(ev), '{会場}': ev.venue || '追ってご案内します', '{席数}': '2', '{金額}': yen(a.amount),
+    '{申込番号}': a.id, '{支払方法}': PAY_LABEL[a.pay], '{支払状況}': a.paid ? 'お支払い済み' : '未払い',
+    '{支払案内}': a.paid ? '' : (a.pay === 'bank' ? '【お振込先】' + (ev.bank || '追ってご案内します') : '【お支払いについて】' + (ev.cashNote || '')),
+    '{チケット}': `・山田 花子 様（1席目）\n  ${tk}\n・同伴者（未定） 様（2席目）\n  ${tk}` };
+  const f = s => String(s || '').replace(/\{[^}]+\}/g, k => map[k] !== undefined ? map[k] : k);
+  let body = f(paidMail ? ev.paidBody : ev.mailBody);
+  if (ev.memberOn) body += `\n\n────────────\nZen会員のご案内\n${ev.memberText || ''}\n${ev.memberURL ? '会員登録：' + ev.memberURL : '詳しいご案内は追ってお送りします。'}`;
+  body += `\n\n────────────\n${ev.issuer || ''}\n${ev.issuerAddr || ''}`;
+  return `件名：${f(paidMail ? ev.paidSubj : ev.mailSubj)}\n\n${body}`;
+}
+
+function renderSetup(ev) {
+  const list = sortedEvents();
+  const inp = (k, label, type, extra) => `<label class="f">${label}</label><input type="${type || 'text'}" name="${k}" value="${esc(ev[k])}" ${extra || ''}>`;
+  const ta = (k, label, rows) => `<label class="f">${label}</label><textarea name="${k}" rows="${rows || 4}">${esc(ev[k])}</textarea>`;
+  const url = applyUrl(ev);
+  document.getElementById('body').innerHTML = `
+  <h2>会の一覧</h2>
+  <div class="tablewrap"><table class="list"><tr><th>開催日</th><th>タイトル</th><th>状態</th><th>申込</th><th></th></tr>
+  ${list.map(e => { const ap = appsOf(e.event_id); return `<tr><td>${esc(fmtDateShort(e.date))}</td><td>${e.is_main ? '<span class="tag kaki">メイン</span> ' : ''}${esc(e.title)}</td><td>${esc(e.status)}</td><td>${ap.length}件・${ap.reduce((s, a) => s + Number(a.seats), 0)}/${e.cap}席</td><td><button class="btn sub small" data-ev="${e.event_id}">開く</button></td></tr>`; }).join('')}
+  </table></div>
+  <div class="grid2" style="margin-top:16px">
+  <form id="sf" class="card">
+    <h2 style="margin-top:0">この会の設定</h2>
+    <label class="f">受付状態</label><select name="status">${['準備中', '受付中', '受付終了'].map(s => `<option${ev.status === s ? ' selected' : ''}>${s}</option>`).join('')}</select>
+    <p>${ev.is_main ? '<span class="tag kaki">メイン</span> 申込ページで最初に表示されます' : '<button type="button" class="btn sub small" id="mkMain">この会をメインにする</button>'}</p>
+    ${inp('title', 'タイトル')}
+    <div class="row2">${inp('date', '開催日', 'date')}${inp('deadline', '申込締切日', 'date')}${inp('open', '開場時間', 'time')}${inp('start', '開演時間', 'time')}${inp('fee', '参加費（円／席）', 'number', 'min="0"')}${inp('cap', '定員（席）', 'number', 'min="0"')}${inp('max_seats', '1申込の最大席数', 'number', 'min="1" max="20"')}</div>
+    ${inp('venue', '会場')}
+    <label class="f">この会で選べるお支払い方法</label>
+    <div class="chips pays">${['cash', 'card', 'qr', 'bank'].map(p => `<label><input type="checkbox" name="pays" value="${p}"${ev.pays.includes(p) ? ' checked' : ''}>${PAY_LABEL[p]}</label>`).join('')}</div>
+    ${ta('cashNote', 'お支払いの案内（店頭・当日払いの説明）', 2)}
+    ${inp('bank', '振込先（銀行振込を使う場合）')}
+    ${inp('qLabel', '質問欄の見出し')}
+    ${inp('url', '公開する申込URL（空欄なら自動）', 'url')}
+    ${ta('msg', '告知文に添えるひとこと', 3)}
+    ${inp('tags', 'ハッシュタグ')}
+    <h3>メールと領収書</h3>
+    <p class="note">使える差し込み：{氏名} {会名} {日時} {会場} {席数} {金額} {申込番号} {支払方法} {支払状況} {支払案内} {チケット}</p>
+    ${inp('mailFrom', '差出人名')}
+    ${inp('mailSubj', '申込受付メールの件名')}
+    ${ta('mailBody', '申込受付メールの本文（チケット付き）', 10)}
+    ${inp('paidSubj', 'お支払い確認メールの件名')}
+    ${ta('paidBody', 'お支払い確認メールの本文（領収書PDFを添付）', 8)}
+    ${inp('issuer', '領収書の発行者名')}${inp('issuerAddr', '発行者の住所・連絡先')}${inp('invoiceNo', '登録番号（インボイス）')}
+    <h3>会員のご案内</h3>
+    <div class="chips"><label><input type="checkbox" name="memberOn"${ev.memberOn ? ' checked' : ''}>会員でない方に案内を出す</label></div>
+    ${ta('memberText', '案内文', 3)}
+    ${inp('memberURL', '会員登録ページのURL', 'url')}
+    <div id="serr"></div>
+    <button class="btn big">保存して反映</button>
+    ${DB.events.length > 1 ? '<button type="button" class="btn danger small" id="delEv" style="margin-top:16px">この会を削除</button>' : ''}
+  </form>
+  <div>
+    <div class="card">
+      <h2 style="margin-top:0">Instagram告知キット</h2>
+      <label class="f">申込URL</label>
+      <div style="display:flex;gap:8px"><input type="text" readonly value="${esc(url)}"><button class="btn small" data-copy="${esc(url)}">コピー</button></div>
+      <h3>投稿画像の下書き（スクリーンショットして使う）</h3>
+      <div class="igpost"><div><div style="font-size:12px;letter-spacing:.2em;opacity:.8">農と発酵 Zen</div><div class="t">${esc(ev.title)}</div></div>
+        <div class="d">${esc(fmtDateTime(ev))}<br>${esc(ev.venue || '')}<br>参加費 ${yen(ev.fee)}・定員${ev.cap}名</div>
+        <div class="q">${qrSvg(url, 80)}</div></div>
+      <h3>キャプション</h3>
+      <pre class="mail">${esc(caption(ev))}</pre>
+      <button class="btn small" data-copy="${esc(caption(ev))}">キャプションをコピー</button>
+      <ul class="note"><li>キャプションのURLはタップできないので、申込URLはプロフィールのリンク欄に入れてください</li><li>ストーリーズはリンクスタンプを使ってください</li><li>チラシには投稿画像のQRを使えます</li></ul>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">メールの見本</h2>
+      <p class="note">見本の申込者（山田 花子・2席・会員登録希望）に届く内容です。保存後に反映されます。</p>
+      <h3>申込受付メール</h3><pre class="mail">${esc(previewMail(ev, false))}</pre>
+      <h3>お支払い確認メール</h3><pre class="mail">${esc(previewMail(ev, true))}</pre>
+      <button class="btn sub small" id="testMail">テストメールを自分に送る</button>
+    </div>
+  </div></div>`;
+  document.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => { CUR_ID = b.dataset.ev; localStorage.setItem('zen-event-cur', CUR_ID); render(); });
+  const g = i => document.getElementById(i);
+  if (g('mkMain')) g('mkMain').onclick = async () => { await adm('setMain', { eventId: ev.event_id }); await reload(); toast('メインにしました'); };
+  if (g('delEv')) g('delEv').onclick = async () => {
+    const n = appsOf(ev.event_id, true).length;
+    if (!confirm(`「${ev.title}」を削除しますか？申込${n}件とチケットも消えます。元に戻せません。`)) return;
+    if (!confirm('本当に削除しますか？')) return;
+    try { await adm('deleteEvent', { eventId: ev.event_id }); CUR_ID = ''; await reload(); toast('削除しました'); } catch (e) { toast(e.message, true); }
+  };
+  g('testMail').onclick = async () => { try { const r = await adm('testMail'); toast(r.to + ' に送りました'); } catch (e) { toast(e.message, true); } };
+  g('sf').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, o = { event_id: ev.event_id };
+    ['status', 'title', 'date', 'deadline', 'open', 'start', 'fee', 'cap', 'max_seats', 'venue', 'cashNote', 'bank', 'qLabel', 'url', 'msg', 'tags',
+      'mailFrom', 'mailSubj', 'mailBody', 'paidSubj', 'paidBody', 'issuer', 'issuerAddr', 'invoiceNo', 'memberText', 'memberURL'].forEach(k => { o[k] = f[k].value.trim(); });
+    o.pays = [...f.querySelectorAll('[name=pays]:checked')].map(i => i.value);
+    o.memberOn = f.memberOn.checked;
+    if (!o.title) { g('serr').innerHTML = '<div class="alert bad">タイトルを入れてください</div>'; return; }
+    if (!o.pays.length) { g('serr').innerHTML = '<div class="alert bad">お支払い方法を1つ以上選んでください</div>'; return; }
+    try { await adm('saveEvent', { event: o }); await reload(); toast('保存しました'); } catch (err) { g('serr').innerHTML = `<div class="alert bad">${esc(err.message)}</div>`; }
+  };
+}
+
+if (!GAS_URL) $app.innerHTML = '<div class="alert bad">GASのURLがまだ設定されていません（common.js の GAS_URL）</div>';
+else if (!PASS) showLogin();
+else reload().catch(e => { if (!e.auth) $app.innerHTML = `<div class="alert bad">${esc(e.message)}</div>`; });
+</script>
+</body>
+</html>
