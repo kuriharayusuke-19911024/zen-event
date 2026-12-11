@@ -214,7 +214,7 @@ function toConfirm(f) {
       const r = await api('apply', { eventId: ev.event_id, form: d, baseUrl: baseUrl('index.html') });
       DRAFT = null;
       EVENTS = [];
-      try { localStorage.setItem('zen-event-last', JSON.stringify({ id: r.id, token: r.token })); } catch (_) {}
+      try { localStorage.setItem('zen-event-last', JSON.stringify({ id: r.id, token: r.token })); sessionStorage.setItem('zen-mailed-' + r.id, r.mailed || ''); } catch (_) {}
       location.hash = `done-${r.id}-${r.token}`;
     } catch (err) {
       document.getElementById('err').innerHTML = `<div class="alert bad">${esc(err.message)}</div>`;
@@ -241,13 +241,21 @@ async function showDone(id, token) {
     : '';
   $app.innerHTML = `
   <h2>お申込みありがとうございます</h2>
-  <p>${esc(a.name)} 様、以下の内容で受け付けました。${a.mail ? `<br><b>${esc(a.mail)}</b> に受付完了メールとチケットをお送りしました。` : ''}</p>
+  <p>${esc(a.name)} 様、以下の内容で受け付けました。${mailMsg(a)}</p>
   ${payBox}
   <h2>入場チケット（${a.seats}席）</h2>
   <p class="note">1席につき1枚です。同伴の方には「リンクをコピー」または「共有文をコピー」でお送りください。当日は受付でQRコードをお見せください。この画面はブックマークしておくと便利です。</p>
   ${r.tickets.map(t => ticketHtml(ev, t, { seats: a.seats, share: true, unpaid })).join('')}
   ${member}
   <p style="text-align:center"><a href="#e-${ev.event_id}">申込ページへ戻る</a></p>`;
+}
+
+function mailMsg(a) {
+  if (!a.mail) return '';
+  let st = null;
+  try { st = sessionStorage.getItem('zen-mailed-' + a.id); } catch (_) {}
+  if (st && st !== 'OK') return `<div class="alert bad">メールを送れませんでした。お手数ですが、この画面のチケットを保存（スクリーンショットなど）してください。</div>`;
+  return `<br><b>${esc(a.mail)}</b> に受付完了メールとチケットをお送りしました。届かない場合は迷惑メールフォルダもご確認ください。`;
 }
 
 // ───── チケット1枚 ─────
@@ -257,7 +265,7 @@ async function showTicket(tid) {
   setBand(r.event);
   $app.innerHTML = `
   <p class="note" style="text-align:center">当日は受付でこの画面のQRコードをお見せください。</p>
-  ${ticketHtml(r.event, r.ticket, { seats: r.ticket.seats, share: true })}
+  ${ticketHtml(r.event, r.ticket, { seats: r.ticket.seats, share: true, unpaid: r.ticket.paid ? '' : yen(r.ticket.amount) + '（' + (PAY_LABEL[r.ticket.pay] || '') + '）' })}
   `;
 }
 

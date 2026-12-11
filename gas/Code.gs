@@ -135,7 +135,15 @@ function header_(sh) {
   return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
 }
 
+var DATE_COLS = { date: 1, deadline: 1 };
+var TIME_COLS = { start: 1, open: 1 };
 function decode_(k, v) {
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    // シートを手で編集して日付・時刻に変わってしまった場合の救済
+    if (DATE_COLS[k]) return Utilities.formatDate(v, 'Asia/Tokyo', 'yyyy-MM-dd');
+    if (TIME_COLS[k]) return Utilities.formatDate(v, 'Asia/Tokyo', 'HH:mm');
+    return v.toISOString();
+  }
   if (BOOL_COLS[k]) return v === true || String(v).toUpperCase() === 'TRUE';
   if (NUM_COLS[k]) return v === '' || v === null ? '' : Number(v);
   if (JSON_COLS[k]) { try { return v ? JSON.parse(v) : []; } catch (e) { return []; } }
@@ -165,7 +173,10 @@ function readAll_(name) {
 function appendRow_(name, obj) {
   var sh = sheet_(name);
   var head = header_(sh);
-  sh.appendRow(head.map(function (h) { return encode_(h, obj[h]); }));
+  // 書式を「書式なしテキスト」にしてから書く（日付・電話番号・先頭が=の文字の自動変換を防ぐ）
+  var r = sh.getLastRow() + 1;
+  sh.getRange(r, 1, 1, head.length).setNumberFormat('@')
+    .setValues([head.map(function (h) { return encode_(h, obj[h]); })]);
 }
 
 function updateRow_(name, obj) {
@@ -455,6 +466,8 @@ var PUBLIC_ = {
     var o = publicTicket_(t);
     o.seats = a.seats;
     o.paid = a.paid;
+    o.amount = a.amount;
+    o.pay = a.pay;
     return { ok: true, event: publicEvent_(ev), ticket: o };
   }
 };

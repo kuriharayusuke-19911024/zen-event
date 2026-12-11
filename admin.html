@@ -296,12 +296,13 @@ function openDetail(id) {
 }
 
 function downloadCsv(ev) {
-  const cols = [['申込ID', 'id'], ['状態', 'state'], ['申込日時', 'created_at'], ['受付方法', a => a.via || 'Web'], ['氏名', 'name'], ['ふりがな', 'kana'], ['郵便番号', 'zip'], ['住所', 'addr'],
+  const cols = [['申込ID', 'id'], ['状態', 'state'], ['申込日時', a => lt(a.created_at)], ['受付方法', a => a.via || 'Web'], ['氏名', 'name'], ['ふりがな', 'kana'], ['郵便番号', 'zip'], ['住所', 'addr'],
     ['電話', 'tel'], ['メール', 'mail'], ['性別', 'gender'], ['年代', 'age'], ['席数', 'seats'], ['同伴者', a => (a.comps || []).join('|')], ['Zen会員', 'member'], ['会員登録', 'join'],
     ['知ったきっかけ', a => (a.source || []).join('|')], ['その他', 'sourceOther'], ['質問', 'question'], ['支払い方法', a => PAY_LABEL[a.pay]], ['金額', 'amount'], ['支払済', a => a.paid ? '済' : '未'],
-    ['支払日時', 'paid_at'], ['領収書', a => a.receipt_needed ? '要' : ''], ['宛名', 'receipt_to'], ['但し書き', 'receipt_note'], ['領収書番号', 'receipt_no'], ['区分', 'cat'], ['蔵元', 'maker'], ['備考', 'note'],
+    ['支払日時', a => lt(a.paid_at)], ['領収書', a => a.receipt_needed ? '要' : ''], ['宛名', 'receipt_to'], ['但し書き', 'receipt_note'], ['領収書番号', 'receipt_no'], ['区分', 'cat'], ['蔵元', 'maker'], ['備考', 'note'],
     ['入場済み', a => ticketsOf(a.id).filter(t => t.used_at).length + '/' + ticketsOf(a.id).length]];
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lt = iso => { if (!iso) return ''; const d = new Date(iso); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   const lines = [cols.map(c => q(c[0])).join(',')].concat(appsOf(ev.event_id, true).map(a => cols.map(c => q(typeof c[1] === 'function' ? c[1](a) : a[c[1]])).join(',')));
   const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' });
   const link = document.createElement('a');
@@ -311,10 +312,8 @@ function downloadCsv(ev) {
 }
 
 // ───────── 入場受付 ─────────
-let STREAM = null, SCAN_LOCK = false;
+let STREAM = null, SCAN_LOCK = false, SCAN_PAUSE = false, LAST_CODE = '', LAST_AT = 0;
 function renderEntry(ev) {
-  const ids = new Set(appsOf(ev.event_id).map(a => a.id));
-  const tks = DB.tickets.filter(t => ids.has(t.application_id) && t.state !== '取消');
   document.getElementById('body').innerHTML = `
   <div class="grid2" style="margin-top:12px">
     <div class="card">
@@ -325,13 +324,27 @@ function renderEntry(ev) {
       <form id="cf" style="display:flex;gap:8px"><input type="text" id="code" placeholder="例 AB12CD（T- は省略可）" autocapitalize="characters" autocomplete="off"><button class="btn">入場処理</button></form>
     </div>
     <div>
-      <div class="stats" style="margin-top:0"><div class="stat"><div class="k">入場済み</div><div class="v">${tks.filter(t => t.used_at).length} ／ ${tks.length}</div></div>
-      <div class="stat"><div class="k">未払いの申込</div><div class="v">${appsOf(ev.event_id).filter(a => !a.paid).length}件</div></div></div>
+      <div class="stats" style="margin-top:0" id="entryStats">${entryStats(ev)}</div>
       <div id="res"><p class="note">QRを読むか、IDを入力してください。</p></div>
     </div>
   </div>`;
   document.getElementById('cf').onsubmit = e => { e.preventDefault(); doCheckin(document.getElementById('code').value); };
   document.getElementById('camBtn').onclick = () => STREAM ? stopScan(true) : startScan();
+}
+
+function entryStats(ev) {
+  const ids = new Set(appsOf(ev.event_id).map(a => a.id));
+  const tks = DB.tickets.filter(t => ids.has(t.application_id) && t.state !== '取消');
+  return `<div class="stat"><div class="k">入場済み</div><div class="v">${tks.filter(t => t.used_at).length} ／ ${tks.length}</div></div>
+    <div class="stat"><div class="k">未払いの申込</div><div class="v">${appsOf(ev.event_id).filter(a => !a.paid).length}件</div></div>`;
+}
+async function refreshEntryStats() {
+  try {
+    const r = await adm('load');
+    DB = { events: r.events, apps: r.apps, tickets: r.tickets, mails: r.mails };
+    const el = document.getElementById('entryStats');
+    if (el && cur()) el.innerHTML = entryStats(cur());
+  } catch (e) {}
 }
 
 async function startScan() {
@@ -344,15 +357,16 @@ async function startScan() {
   const cv = document.getElementById('cv'), ctx = cv.getContext('2d', { willReadFrequently: true });
   const tick = () => {
     if (!STREAM) return;
-    if (v.readyState === v.HAVE_ENOUGH_DATA && !SCAN_LOCK) {
+    if (v.readyState === v.HAVE_ENOUGH_DATA && !SCAN_LOCK && !SCAN_PAUSE) {
       cv.width = v.videoWidth; cv.height = v.videoHeight;
       ctx.drawImage(v, 0, 0);
       const img = ctx.getImageData(0, 0, cv.width, cv.height);
       const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-      if (code && code.data) {
+      if (code && code.data && !(code.data === LAST_CODE && Date.now() - LAST_AT < 8000)) {
+        LAST_CODE = code.data; LAST_AT = Date.now();
         SCAN_LOCK = true;
         if (navigator.vibrate) navigator.vibrate(100);
-        doCheckin(code.data).finally(() => setTimeout(() => { SCAN_LOCK = false; }, 2500));
+        doCheckin(code.data).finally(() => setTimeout(() => { SCAN_LOCK = false; }, 1500));
       }
     }
     requestAnimationFrame(tick);
@@ -385,16 +399,18 @@ async function doCheckin(code, extra) {
       <div class="card"><b>お支払いを受けてから入場</b>
       <div class="chips" style="margin:8px 0">${ev.pays.map(p => `<label><input type="radio" name="pp" value="${p}"${p === i.pay ? ' checked' : ''}>${PAY_LABEL[p]}</label>`).join('')}</div>
       <button class="btn ok" id="payIn">${yen(i.amount)} 受け取って入場</button>
-      <button class="btn sub" id="forceIn">未払いのまま入場</button></div>` : '');
+      <button class="btn sub" id="forceIn">未払いのまま入場</button>
+      <button class="btn gray" id="skipIn">入場させない（次の人へ）</button></div>` : '');
+    SCAN_PAUSE = r.result === 'unpaid';
     if (r.result === 'unpaid') {
       document.getElementById('payIn').onclick = () => doCheckin(i.ticket_id, { payNow: true, pay: (document.querySelector('[name=pp]:checked') || {}).value });
       document.getElementById('forceIn').onclick = () => { if (confirm('未払いのまま入場させますか？（支払いは未払いのまま残ります）')) doCheckin(i.ticket_id, { force: true }); };
+      document.getElementById('skipIn').onclick = () => { SCAN_PAUSE = false; res.innerHTML = '<p class="note">次の方のQRを読んでください。</p>'; };
     }
-    if (r.result === 'ok') {
-      reload().then(() => { if (TAB === 'entry') { const keep = res.innerHTML; render(); document.getElementById('res').innerHTML = keep; if (STREAM) {} } });
-    }
+    if (r.result === 'ok') refreshEntryStats();
     document.getElementById('code') && (document.getElementById('code').value = '');
   } catch (e) {
+    SCAN_PAUSE = false;
     res.innerHTML = `<div class="result bad">${esc(e.message)}</div>`;
   }
 }
