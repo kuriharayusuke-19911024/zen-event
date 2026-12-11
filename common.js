@@ -1,7 +1,7 @@
 // 共通設定と道具（申込ページ・管理画面の両方で使う）
 
 // ★GASを公開したら、ウェブアプリのURLをここに入れる
-const GAS_URL = '';
+const GAS_URL = 'https://script.google.com/macros/s/AKfycbxalMQ3e3WjAs4gr7FEGMRYArwlmq0071HNlCXQdj2FM-u8KJkER1SzR4KbJvNk4L1M/exec';
 
 const PAY_LABEL = { cash: '現金', card: 'カード決済', qr: 'QRコード決済', bank: '銀行振込', free: '招待（無料）' };
 const PAY_NOTE = {
