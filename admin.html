@@ -64,6 +64,7 @@
 <script src="lib/qrcode.js"></script>
 <script src="lib/jsQR.js"></script>
 <script src="common.js"></script>
+<script src="bank.js"></script>
 <script>
 const $app = document.getElementById('app');
 let PASS = localStorage.getItem('zen-event-pass') || '';
@@ -183,6 +184,7 @@ function renderList(ev) {
     <select id="fmem"><option value="all">会員：すべて</option><option value="wish"${FILTER.mem === 'wish' ? ' selected' : ''}>入会・案内希望</option><option value="member"${FILTER.mem === 'member' ? ' selected' : ''}>会員</option><option value="non"${FILTER.mem === 'non' ? ' selected' : ''}>非会員</option></select>
     <label style="font-size:14px"><input type="checkbox" id="fcan"${FILTER.cancel ? ' checked' : ''}> 取消も表示</label>
     <button class="btn small" id="addProxy">＋ 代理で申込みを入力</button>
+    <button class="btn sub small" id="bankIn">振込明細を取り込む</button>
     <button class="btn sub small" id="csv">CSVダウンロード</button>
   </div>
   <div class="tablewrap"><table class="list">
@@ -212,6 +214,7 @@ function renderList(ev) {
   document.getElementById('fcan').onchange = e => { FILTER.cancel = e.target.checked; render(); };
   document.getElementById('addProxy').onclick = () => { TAB = 'proxy'; render(); };
   document.getElementById('csv').onclick = () => downloadCsv(ev);
+  document.getElementById('bankIn').onclick = () => openBankImport(ev);
   document.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openDetail(b.dataset.open));
   document.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => confirmPay(b.dataset.pay));
   document.querySelectorAll('[data-cat-of]').forEach(s => s.onchange = () => saveField(s.dataset.catOf, { cat: s.value }, true));
@@ -547,6 +550,8 @@ function renderSetup(ev) {
     <h3>メールと領収書</h3>
     <p class="note">使える差し込み：{氏名} {会名} {日時} {会場} {席数} {金額} {申込番号} {支払方法} {支払状況} {支払案内} {チケット}</p>
     ${inp('mailFrom', '差出人名')}
+    ${inp('replyTo', 'お客さまの返信先アドレス（空欄なら noutohakkouzen@gmail.com）', 'email')}
+    ${inp('bccTo', '送ったメールの控え（BCC）の送り先（空欄なら noutohakkouzen@gmail.com、止めるときは「なし」）')}
     ${inp('mailSubj', '申込受付メールの件名')}
     ${ta('mailBody', '申込受付メールの本文（チケット付き）', 10)}
     ${inp('paidSubj', 'お支払い確認メールの件名')}
@@ -591,12 +596,12 @@ function renderSetup(ev) {
     if (!confirm('本当に削除しますか？')) return;
     try { await adm('deleteEvent', { eventId: ev.event_id }); CUR_ID = ''; await reload(); toast('削除しました'); } catch (e) { toast(e.message, true); }
   };
-  g('testMail').onclick = async () => { try { const r = await adm('testMail'); toast(r.to + ' に送りました'); } catch (e) { toast(e.message, true); } };
+  g('testMail').onclick = async () => { try { const r = await adm('testMail', { eventId: ev.event_id }); toast(r.to + ' に送りました' + (r.bcc ? '（控え：' + r.bcc + '）' : '')); } catch (e) { toast(e.message, true); } };
   g('sf').onsubmit = async e => {
     e.preventDefault();
     const f = e.target, o = { event_id: ev.event_id };
     ['status', 'title', 'date', 'deadline', 'open', 'start', 'fee', 'cap', 'max_seats', 'venue', 'cashNote', 'bank', 'qLabel', 'url', 'msg', 'tags',
-      'mailFrom', 'mailSubj', 'mailBody', 'paidSubj', 'paidBody', 'issuer', 'issuerAddr', 'invoiceNo', 'memberText', 'memberURL'].forEach(k => { o[k] = f[k].value.trim(); });
+      'mailFrom', 'replyTo', 'bccTo', 'mailSubj', 'mailBody', 'paidSubj', 'paidBody', 'issuer', 'issuerAddr', 'invoiceNo', 'memberText', 'memberURL'].forEach(k => { o[k] = f[k].value.trim(); });
     o.pays = [...f.querySelectorAll('[name=pays]:checked')].map(i => i.value);
     o.memberOn = f.memberOn.checked;
     if (!o.title) { g('serr').innerHTML = '<div class="alert bad">タイトルを入れてください</div>'; return; }

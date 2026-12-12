@@ -8,7 +8,7 @@ const PAY_NOTE = {
   cash: 'Zen店頭（事前）または当日受付でお支払い',
   card: 'Zen店頭（事前）または当日受付でカード決済',
   qr: 'Zen店頭（事前）または当日受付でQRコード決済（PayPayなど）',
-  bank: 'お振込み（振込先はメールでご案内）'
+  bank: '事前にお振込み（振込先はメールでご案内。振込名義はお申込みのお名前で）'
 };
 const CATS = ['未分類', '一般', 'Zen関係者', '石川先生関係', '出版社関係', '生産者関係'];
 const MAKERS = ['美吉野醸造', 'ミヅホ酢', 'マルト醤油'];
@@ -40,6 +40,7 @@ async function api(action, data) {
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+function toKata(s) { return String(s || '').replace(/[\u3041-\u3096]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60)); }
 function yen(n) { return Number(n || 0).toLocaleString('ja-JP') + '円'; }
 function fmtDate(d) {
   if (!d) return '日程未定';

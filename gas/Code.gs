@@ -15,7 +15,7 @@ var SHEETS = {
   events: ['event_id', 'is_main', 'status', 'title', 'date', 'start', 'open', 'deadline', 'venue', 'fee', 'cap', 'max_seats',
     'pays', 'cashNote', 'bank', 'qLabel', 'url', 'msg', 'tags',
     'mailFrom', 'mailSubj', 'mailBody', 'paidSubj', 'paidBody',
-    'issuer', 'issuerAddr', 'invoiceNo', 'memberOn', 'memberText', 'memberURL', 'created_at'],
+    'issuer', 'issuerAddr', 'invoiceNo', 'memberOn', 'memberText', 'memberURL', 'created_at', 'replyTo', 'bccTo'],
   applications: ['id', 'event_id', 'token', 'state', 'created_at', 'via', 'name', 'kana', 'zip', 'addr', 'tel', 'mail',
     'gender', 'age', 'seats', 'comps', 'member', 'join', 'source', 'sourceOther', 'question',
     'pay', 'amount', 'paid', 'paid_at', 'paid_by', 'receipt_needed', 'receipt_to', 'receipt_note', 'receipt_no', 'receipt_issued_at',
@@ -35,7 +35,8 @@ var JSON_COLS = { pays: 1, comps: 1, source: 1 };
 var SHOP = {
   name: '農と発酵 Zen',
   addr: '〒630-8115 奈良市大宮町七丁目2番地15号 ブランドール佐保川101 ／ TEL 0742-93-6611',
-  invoiceNo: 'T2810848777275'
+  invoiceNo: 'T2810848777275',
+  email: 'noutohakkouzen@gmail.com'   // お客さまの返信先・控え（BCC）の送り先の初期値
 };
 
 var DEFAULT_EVENT = {
@@ -51,7 +52,8 @@ var DEFAULT_EVENT = {
   issuer: SHOP.name, issuerAddr: SHOP.addr, invoiceNo: SHOP.invoiceNo,
   memberOn: true,
   memberText: 'Zenの会員になると、イベントの先行案内やお店のお知らせをお届けします。',
-  memberURL: ''
+  memberURL: '',
+  replyTo: '', bccTo: ''   // 空欄なら SHOP.email。控えを止めるときは「なし」
 };
 
 // ───────── 入口 ─────────
@@ -67,6 +69,7 @@ function doPost(e) {
     return out_({ ok: false, error: '送信データを読めませんでした' });
   }
   try {
+    ensureHeaders_();
     var fn = PUBLIC_[req.action];
     if (!fn) {
       fn = ADMIN_[req.action];
@@ -125,6 +128,22 @@ function 初期設定() {
 }
 
 // ───────── シート読み書き ─────────
+/** 列が増えたときに、見出し行へ自動で追加する（初期設定をやり直さなくてよいように） */
+function ensureHeaders_() {
+  var cache = CacheService.getScriptCache();
+  var ver = Object.keys(SHEETS).map(function (k) { return SHEETS[k].length; }).join('.');
+  if (cache.get('hdr') === ver) return;
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  Object.keys(SHEETS).forEach(function (name) {
+    var sh = ss.getSheetByName(name);
+    if (!sh) return;
+    var cur = header_(sh);
+    var add = SHEETS[name].filter(function (h) { return cur.indexOf(h) < 0; });
+    if (add.length) sh.getRange(1, cur.length + 1, 1, add.length).setValues([add]).setFontWeight('bold');
+  });
+  cache.put('hdr', ver, 21600);
+}
+
 function sheet_(name) {
   var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
   if (!sh) throw new Error('シート「' + name + '」がありません。関数「初期設定」を実行してください');
@@ -275,6 +294,9 @@ function fmtDateTime_(ev) {
   if (ev.start) t.push(ev.start + '開演');
   return s + (t.length ? ' ' + t.join(' / ') : '');
 }
+function kata_(s) {
+  return String(s || '').replace(/[\u3041-\u3096]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); });
+}
 function yen_(n) { return Number(n || 0).toLocaleString('ja-JP') + '円'; }
 
 // ───────── 申込の作成（Web・代理共通）─────────
@@ -375,7 +397,8 @@ function ticketUrl_(base, tid) { return (base || '') + '#t-' + tid; }
 function fill_(tpl, ev, app, tickets, base) {
   var payGuide = '';
   if (!app.paid) {
-    if (app.pay === 'bank') payGuide = '【お振込先】' + (ev.bank || '追ってご案内します') + '\n振込名義は「' + app.id.replace(/-/g, '') + ' ' + app.kana + '」としてください。';
+    if (app.pay === 'bank') payGuide = '【お振込先】' + (ev.bank || '追ってご案内します') + '\n【お振込金額】' + yen_(app.amount) +
+      '\n【振込名義】「' + kata_(app.kana) + '」（お申込み時のお名前）でお振込みください。\n※ご家族など別のお名前で振り込まれる場合は、お手数ですがメールでお知らせください。\n※複数のお申込みをまとめて振り込まず、1件ずつお振込みください。\nお振込みを確認しましたら、受付完了のメールをお送りします。';
     else payGuide = '【お支払いについて】' + (ev.cashNote || '');
   }
   var map = {
@@ -419,6 +442,14 @@ function receiptHtml_(ev, app) {
     '<p class="r">' + esc(ev.issuer) + '<br>' + esc(ev.issuerAddr) + '<br>登録番号 ' + esc(ev.invoiceNo) + '</p></body></html>';
 }
 
+/** 返信先・控えのアドレス。空欄は SHOP.email、「なし」は送らない */
+function mailAddr_(v) {
+  v = String(v || '').trim();
+  if (v === 'なし' || v === '-') return '';
+  if (!v) return SHOP.email;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : SHOP.email;
+}
+
 /** kind: apply（申込時）／paid（支払い確認時）／resend（状態に応じて） */
 function sendAppMail_(ev, app, tickets, base, kind) {
   if (!app.mail) return '';
@@ -426,6 +457,9 @@ function sendAppMail_(ev, app, tickets, base, kind) {
   var subject = fill_(usePaid ? ev.paidSubj : ev.mailSubj, ev, app, tickets, base);
   var body = fill_(usePaid ? ev.paidBody : ev.mailBody, ev, app, tickets, base) + mailFooter_(ev, app);
   var opts = { name: ev.mailFrom || SHOP.name };
+  var rt = mailAddr_(ev.replyTo), bc = mailAddr_(ev.bccTo);
+  if (rt) opts.replyTo = rt;
+  if (bc && bc !== app.mail) opts.bcc = bc;
   var withReceipt = app.paid && app.receipt_needed && app.receipt_no && (usePaid || kind === 'apply');
   if (withReceipt) {
     var pdf = Utilities.newBlob(receiptHtml_(ev, app), 'text/html', 'receipt.html').getAs('application/pdf').setName('領収書_' + app.id + '.pdf');
@@ -443,6 +477,25 @@ function sendAppMail_(ev, app, tickets, base, kind) {
 }
 
 // ───────── 公開API（お客さま用）─────────
+function confirmPayOne_(req) {
+  var a = findApp_(req.id);
+  if (a.state === '取消') throw new Error('取り消された申込です');
+  if (a.paid) return { ok: true, already: true };
+  var ev = findEvent_(a.event_id);
+  if (req.pay && ev.pays.indexOf(req.pay) >= 0) a.pay = req.pay;
+  a.paid = true;
+  a.paid_at = nowIso_();
+  a.paid_by = str_(req.by, 20) || '管理画面';
+  if (a.receipt_needed && !a.receipt_no) { a.receipt_no = 'R-' + a.id; a.receipt_issued_at = nowIso_(); }
+  updateRow_('applications', a);
+  var mailed = '';
+  if (req.sendMail !== false && a.mail) {
+    var tickets = readAll_('tickets').filter(function (t) { return t.application_id === a.id && t.state !== '取消'; });
+    mailed = sendAppMail_(ev, a, tickets, req.baseUrl, 'paid');
+  }
+  return { ok: true, mailed: mailed };
+}
+
 var PUBLIC_ = {
   events: function () {
     var evs = readAll_('events').map(publicEvent_);
@@ -568,23 +621,22 @@ var ADMIN_ = {
   },
 
   confirmPay: function (req) {
+    return withLock_(function () { return confirmPayOne_(req); });
+  },
+
+  /** 振込明細の照合結果をまとめて支払い確認（1回10件まで） */
+  confirmPayMany: function (req) {
+    var ids = (req.ids || []).slice(0, 10);
     return withLock_(function () {
-      var a = findApp_(req.id);
-      if (a.state === '取消') throw new Error('取り消された申込です');
-      if (a.paid) return { ok: true, already: true };
-      var ev = findEvent_(a.event_id);
-      if (req.pay && ev.pays.indexOf(req.pay) >= 0) a.pay = req.pay;
-      a.paid = true;
-      a.paid_at = nowIso_();
-      a.paid_by = str_(req.by, 20) || '管理画面';
-      if (a.receipt_needed && !a.receipt_no) { a.receipt_no = 'R-' + a.id; a.receipt_issued_at = nowIso_(); }
-      updateRow_('applications', a);
-      var mailed = '';
-      if (req.sendMail !== false && a.mail) {
-        var tickets = readAll_('tickets').filter(function (t) { return t.application_id === a.id && t.state !== '取消'; });
-        mailed = sendAppMail_(ev, a, tickets, req.baseUrl, 'paid');
-      }
-      return { ok: true, mailed: mailed };
+      var results = ids.map(function (id) {
+        try {
+          var r = confirmPayOne_({ id: id, pay: req.pay, by: req.by, baseUrl: req.baseUrl, sendMail: req.sendMail });
+          return { id: id, ok: true, already: !!r.already, mailed: r.mailed || '' };
+        } catch (e) {
+          return { id: id, ok: false, error: String(e && e.message || e) };
+        }
+      });
+      return { ok: true, results: results };
     });
   },
 
@@ -659,7 +711,12 @@ var ADMIN_ = {
 
   testMail: function (req) {
     var to = Session.getEffectiveUser().getEmail();
-    MailApp.sendEmail(to, '【テスト】Zen イベント申込アプリ', 'メール送信のテストです。このメールが届いていれば設定は完了です。', { name: SHOP.name });
-    return { ok: true, to: to };
+    var ev = req.eventId ? findEvent_(req.eventId) : {};
+    var opts = { name: ev.mailFrom || SHOP.name };
+    var rt = mailAddr_(ev.replyTo), bc = mailAddr_(ev.bccTo);
+    if (rt) opts.replyTo = rt;
+    if (bc) opts.bcc = bc;
+    MailApp.sendEmail(to, '【テスト】Zen イベント申込アプリ', 'メール送信のテストです。このメールが届いていれば設定は完了です。\n返信先：' + (rt || 'なし') + '\n控え（BCC）：' + (bc || 'なし'), opts);
+    return { ok: true, to: to, bcc: bc };
   }
 };

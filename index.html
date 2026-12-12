@@ -234,7 +234,7 @@ async function showDone(id, token) {
   let payBox = '';
   if (a.state === '取消') payBox = '<div class="alert bad">このお申込みは取り消されています。</div>';
   else if (a.paid) payBox = '<div class="alert ok">お支払いを確認済みです。</div>';
-  else if (a.pay === 'bank') payBox = `<div class="alert warn"><b>お支払い：${yen(a.amount)}（銀行振込）</b><br>振込先：${esc(ev.bank || 'メールでご案内します')}<br>振込名義：${esc(a.id.replace(/-/g, '') + ' ' + a.kana)}</div>`;
+  else if (a.pay === 'bank') payBox = `<div class="alert warn"><b>お支払い：${yen(a.amount)}（銀行振込）</b><br>振込先：${esc(ev.bank || 'メールでご案内します')}<br>振込名義：<b>${esc(toKata(a.kana))}</b>（お申込み時のお名前）<br><span class="note">ご家族など別のお名前で振り込まれる場合は、メールでお知らせください。複数のお申込みは1件ずつお振込みください。お振込みを確認しましたら、受付完了のメールをお送りします。</span></div>`;
   else payBox = `<div class="alert warn"><b>お支払い：${yen(a.amount)}（${esc(PAY_LABEL[a.pay])}）</b><br>${esc(ev.cashNote || 'Zen店頭（事前）または当日受付でお支払いください。')}<br>受付番号：${esc(a.id)}</div>`;
   const member = ev.memberOn && (a.join === '会員登録したい' || a.join === '詳しい案内がほしい')
     ? `<div class="card"><h3 style="margin-top:0">Zen会員のご案内</h3><p>${esc(ev.memberText || '')}</p>${ev.memberURL ? `<a class="btn" href="${esc(ev.memberURL)}" target="_blank" rel="noopener">会員登録へ進む</a>` : '<p class="note">詳しいご案内をメールでお送りします。</p>'}</div>`
