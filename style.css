@@ -75,3 +75,6 @@ table.list th { background: var(--koji); font-weight: bold; white-space: nowrap;
 .tag.warn { background: #fff3cd; color: #6b4e00; }
 .tag.gray { background: #ddd; color: #555; }
 @media (max-width: 600px) { .row2 { grid-template-columns: 1fr; } dl.confirm { grid-template-columns: 1fr; } dl.confirm dt { margin-top: 6px; } }
+.tierrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.tierrow select { width: 110px; flex: none; }
+details > summary { cursor: pointer; }

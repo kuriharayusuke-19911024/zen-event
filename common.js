@@ -3,8 +3,9 @@
 // ★GASを公開したら、ウェブアプリのURLをここに入れる
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbxalMQ3e3WjAs4gr7FEGMRYArwlmq0071HNlCXQdj2FM-u8KJkER1SzR4KbJvNk4L1M/exec';
 
-const PAY_LABEL = { cash: '現金', card: 'カード決済', qr: 'QRコード決済', bank: '銀行振込', free: '招待（無料）' };
+const PAY_LABEL = { square: 'クレジットカード等（Square）', cash: '現金', card: 'カード決済', qr: 'QRコード決済', bank: '銀行振込', free: '招待（無料）' };
 const PAY_NOTE = {
+  square: 'お申込み後すぐに、お支払い用のURLをお送りします（クレジットカード・Apple Payなど）',
   cash: 'Zen店頭（事前）または当日受付でお支払い',
   card: 'Zen店頭（事前）または当日受付でカード決済',
   qr: 'Zen店頭（事前）または当日受付でQRコード決済（PayPayなど）',
@@ -70,6 +71,30 @@ function pastDeadline(ev) {
   return new Date() >= end;
 }
 
+// 料金区分
+function priceOf(t, type) { return type === 'door' ? t.door : t.pre; }
+function calcCounts(tiers, counts, type) {
+  const r = { seats: 0, amount: 0, adult: 0, teen: 0, child: 0, lines: [] };
+  (tiers || []).forEach(t => {
+    const n = Number((counts || {})[t.key]) || 0;
+    if (!n) return;
+    const p = priceOf(t, type);
+    r.seats += n; r.amount += n * p; r[t.kind] = (r[t.kind] || 0) + n;
+    r.lines.push({ key: t.key, label: t.label, n, price: p });
+  });
+  return r;
+}
+function countsText(tiers, counts, type) {
+  const c = calcCounts(tiers, counts, type);
+  return c.lines.map(l => `${l.label} ${l.n}名`).join('・') + `（計${c.seats}名）`;
+}
+function ageRuleError(ev, c, teenOk) {
+  if (!ev.requireAdult) return '';
+  if (c.child && !c.adult) return '小学生以下のお客様は、18歳以上の保護者または責任者の同伴が必要です。';
+  if (c.teen && !c.adult && !teenOk) return '中高生のみでご参加の場合は、「保護者の了承を得ています」にチェックしてください。';
+  return '';
+}
+
 // QRコードをSVGで返す
 function qrSvg(text, size) {
   const qr = qrcode(0, 'M');
@@ -90,18 +115,20 @@ function ticketHtml(ev, t, opt) {
   opt = opt || {};
   const url = baseUrl('index.html') + '#t-' + t.ticket_id;
   const holder = t.holder ? esc(t.holder) + ' 様' : '同伴者（未定）様';
-  return `<div class="ticket${t.used_at ? ' used' : ''}">
-    <div class="tk-head"><span>入場チケット</span><span>${t.seat_no}席目／全${opt.seats || '?'}席</span></div>
+  const group = t.count !== '' && t.count !== undefined && t.count !== null;
+  const full = group ? t.used_count >= t.count : !!t.used_at;
+  return `<div class="ticket${full ? ' used' : ''}">
+    <div class="tk-head"><span>入場用QRコード</span><span>${group ? `計${t.count}名様` : `${t.seat_no}席目／全${opt.seats || '?'}席`}</span></div>
     <div class="tk-title">${esc(ev.title)}</div>
     <div class="tk-date">${esc(fmtDateTime(ev))}${ev.venue ? '<br>' + esc(ev.venue) : ''}</div>
-    <div class="tk-holder">${holder}</div>
+    <div class="tk-holder">${holder}${group && opt.breakdown ? `<div class="note">${esc(opt.breakdown)}</div>` : ''}</div>
     <div class="tk-qr">${qrSvg(url, 180)}</div>
     <div class="tk-id">${esc(t.ticket_id)}</div>
     ${opt.unpaid ? `<div class="tk-unpaid">お支払い前：${esc(opt.unpaid)}</div>` : ''}
-    ${t.used_at ? `<div class="tk-used">入場済み ${esc(fmtStamp(t.used_at))}</div>` : ''}
+    ${t.used_at ? (full ? `<div class="tk-used">${group ? `入場済み ${t.used_count}名` : '入場済み'} ${esc(fmtStamp(t.used_at))}</div>` : `<div class="tk-unpaid">入場 ${t.used_count}／${t.count}名（${esc(fmtStamp(t.used_at))}〜）</div>`) : ''}
     ${opt.share ? `<div class="tk-btns">
       <button type="button" class="btn sub" data-copy="${esc(url)}">リンクをコピー</button>
-      <button type="button" class="btn sub" data-copy="${esc(fmtDateTime(ev) + '「' + ev.title + '」の入場チケットです。当日この画面のQRコードを受付でお見せください。\n' + url)}">共有文をコピー</button>
+      <button type="button" class="btn sub" data-copy="${esc(fmtDateTime(ev) + '「' + ev.title + '」の入場用QRコードです。当日この画面のQRコードを受付でお見せください。\n' + url)}">共有文をコピー</button>
     </div>` : ''}
   </div>`;
 }
