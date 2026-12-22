@@ -78,3 +78,6 @@ table.list th { background: var(--koji); font-weight: bold; white-space: nowrap;
 .tierrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .tierrow select { width: 110px; flex: none; }
 details > summary { cursor: pointer; }
+table.pricetbl th, table.pricetbl td { white-space: nowrap; vertical-align: middle; }
+table.pricetbl td:first-child { white-space: normal; }
+table.pricetbl .yen { text-align: right; width: 6.5em; }

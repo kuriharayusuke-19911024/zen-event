@@ -22,7 +22,7 @@ var SHEETS = {
     'pays', 'cashNote', 'bank', 'qLabel', 'url', 'msg', 'tags',
     'mailFrom', 'mailSubj', 'mailBody', 'paidSubj', 'paidBody',
     'issuer', 'issuerAddr', 'invoiceNo', 'memberOn', 'memberText', 'memberURL', 'created_at', 'replyTo', 'bccTo',
-    'tiers', 'requireAdult', 'contact', 'signature', 'faq', 'remindDays', 'remindSubj', 'remindBody', 'holdHours'],
+    'tiers', 'requireAdult', 'contact', 'signature', 'faq', 'remindDays', 'remindSubj', 'remindBody', 'holdHours', 'end', 'notice'],
   applications: ['id', 'event_id', 'token', 'state', 'created_at', 'via', 'name', 'kana', 'zip', 'addr', 'tel', 'mail',
     'gender', 'age', 'seats', 'comps', 'member', 'join', 'source', 'sourceOther', 'question',
     'pay', 'amount', 'paid', 'paid_at', 'paid_by', 'receipt_needed', 'receipt_to', 'receipt_note', 'receipt_no', 'receipt_issued_at',
@@ -177,7 +177,7 @@ function header_(sh) {
 }
 
 var DATE_COLS = { date: 1, deadline: 1 };
-var TIME_COLS = { start: 1, open: 1 };
+var TIME_COLS = { start: 1, open: 1, end: 1 };
 function decode_(k, v) {
   if (Object.prototype.toString.call(v) === '[object Date]') {
     // シートを手で編集して日付・時刻に変わってしまった場合の救済
@@ -291,7 +291,7 @@ function mergeEvent_(base, src) {
 }
 
 var PUBLIC_EVENT_KEYS = ['event_id', 'is_main', 'status', 'title', 'date', 'start', 'open', 'deadline', 'venue', 'fee', 'cap', 'max_seats',
-  'pays', 'cashNote', 'bank', 'qLabel', 'url', 'memberOn', 'memberText', 'memberURL', 'requireAdult', 'faq'];
+  'pays', 'cashNote', 'bank', 'qLabel', 'url', 'memberOn', 'memberText', 'memberURL', 'requireAdult', 'faq', 'end', 'notice'];
 
 function publicEvent_(ev) {
   var o = {};
@@ -368,6 +368,7 @@ function fmtDateTime_(ev) {
   var t = [];
   if (ev.open) t.push(ev.open + '開場');
   if (ev.start) t.push(ev.start + '開演');
+  if (ev.end) t.push(ev.end + '終演予定');
   return s + (t.length ? ' ' + t.join(' / ') : '');
 }
 function kata_(s) {
@@ -532,6 +533,7 @@ function mailFooter_(ev, app) {
   if (ev.memberOn && (app.join === '会員登録したい' || app.join === '詳しい案内がほしい')) {
     s += '\n\n────────────\nZen会員のご案内\n' + (ev.memberText || '') + '\n' + (ev.memberURL ? '会員登録：' + ev.memberURL : '詳しいご案内は追ってお送りします。');
   }
+  if (String(ev.notice || '').trim()) s += '\n\n────────────\n【当日のお知らせ】\n' + String(ev.notice).trim();
   s += '\n\n────────────\n【お問い合わせ先】\n' + contactOf_(ev);
   s += '\n────────────\n' + (String(ev.signature || '').trim() || (ev.issuer || SHOP.name) + '\n' + (ev.issuerAddr || ''));
   return s;
@@ -843,6 +845,17 @@ var ADMIN_ = {
     var ev = findEvent_(a.event_id);
     var tickets = readAll_('tickets').filter(function (t) { return t.application_id === a.id && t.state !== '取消'; });
     return { ok: true, mailed: sendAppMail_(ev, a, tickets, req.baseUrl, 'resend') };
+  },
+
+  /** テストなどの申込を完全に削除（QRも消える。元に戻せない） */
+  deleteApp: function (req) {
+    return withLock_(function () {
+      var a = findApp_(req.id);
+      if (a.paid && a.pay === 'square' && !req.force) throw new Error('Squareで支払い済みの申込です。返金はSquareの管理画面で行い、ここでは「取消」を使ってください');
+      deleteRows_('tickets', function (t) { return t.application_id === a.id; });
+      deleteRows_('applications', function (x) { return x.id === a.id; });
+      return { ok: true };
+    });
   },
 
   /** Squareの支払い状況を今すぐ確認（未払いの申込すべて、または1件） */

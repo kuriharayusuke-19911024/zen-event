@@ -91,10 +91,17 @@ function showForm() {
   ${notice}
   <div class="card">
     <h3 style="margin-top:0">参加料金${ev.priceType === 'door' ? '（当日料金）' : ''}</h3>
-    <table class="list">${tiers.map(t => `<tr><td>${esc(t.label)}</td><td style="text-align:right">${t.pre || t.door ? `${ev.priceType === 'door' ? '' : '前売 '}<b>${yen(priceOf(t, ev.priceType))}</b>${ev.priceType !== 'door' && t.door !== t.pre ? `<span class="note">（当日 ${yen(t.door)}）</span>` : ''}` : '<b>無料</b>'}</td></tr>`).join('')}</table>
+    <table class="list pricetbl">
+      <tr><th>区分</th>${ev.priceType === 'door' ? '<th class="yen">当日料金</th>' : '<th class="yen">前売</th><th class="yen">当日</th>'}</tr>
+      ${tiers.map(t => `<tr><td>${esc(t.label)}</td>${ev.priceType === 'door'
+        ? `<td class="yen"><b>${t.door ? yen(t.door) : '無料'}</b></td>`
+        : `<td class="yen"><b>${t.pre ? yen(t.pre) : '無料'}</b></td><td class="yen note">${t.door ? yen(t.door) : '無料'}</td>`}</tr>`).join('')}
+    </table>
+    ${ev.priceType !== 'door' ? '<p class="note">開催日当日のお申込み・ご来場は当日料金になります。</p>' : ''}
     ${ev.requireAdult && hasChild ? '<p class="note">小学生以下のお子様は、18歳以上の保護者または責任者の同伴が必要です（お子様のみでのご入場はできません）。<br>無料でご参加のお子様も、人数の登録をお願いします。</p>' : ''}
     <p class="note">ご家族・グループでご参加の場合は、代表者様がまとめてお申込みください。入場用のQRコードは1つです。</p>
   </div>
+  ${ev.notice ? `<div class="card"><h3 style="margin-top:0">当日のお知らせ</h3><p style="white-space:pre-wrap;margin:0">${esc(ev.notice)}</p></div>` : ''}
   <form id="f" class="card" novalidate>
     <p class="note">申込日：${today.getFullYear()}年${today.getMonth() + 1}月${today.getDate()}日</p>
     <label class="f req">参加人数</label>

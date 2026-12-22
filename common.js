@@ -57,6 +57,7 @@ function fmtDateTime(ev) {
   const t = [];
   if (ev.open) t.push(ev.open + '開場');
   if (ev.start) t.push(ev.start + '開演');
+  if (ev.end) t.push(ev.end + '終演予定');
   return fmtDate(ev.date) + (t.length ? ' ' + t.join(' / ') : '');
 }
 function fmtStamp(iso) {

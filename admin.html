@@ -28,6 +28,22 @@
   table.list tr.cancel td { opacity: .45; }
   .namebtn { background: none; border: none; padding: 0; font: inherit; color: var(--kaki); cursor: pointer; text-align: left; font-weight: bold; }
   .tablewrap { overflow-x: auto; }
+  table.applist td:nth-child(1), table.applist td:nth-child(2), table.applist .namebtn { white-space: nowrap; }
+  table.applist td:nth-child(3) { min-width: 7em; }
+  table.applist td:nth-child(4) { min-width: 9em; }
+  @media (max-width: 700px) {
+    table.applist tr:first-child { display: none; }
+    table.applist, table.applist tbody, table.applist tr, table.applist td { display: block; width: auto; }
+    table.applist tr { border-bottom: 1px solid var(--line); padding: 10px 4px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+    table.applist td { border: none; padding: 2px; min-width: 0 !important; }
+    table.applist td:nth-child(2) { grid-column: 1 / -1; grid-row: 1; white-space: normal; }
+    table.applist td:nth-child(2) .namebtn { font-size: 17px; }
+    table.applist td:nth-child(1) { grid-column: 1 / -1; grid-row: 2; font-size: 12px; }
+    table.applist td:nth-child(1) br { display: none; }
+    table.applist td:nth-child(1) .note::before { content: '・'; }
+    table.applist td:nth-child(7)::before { content: '入場 '; color: var(--sub, #888); font-size: 12px; }
+    table.applist td:nth-child(6) input { width: 100%; }
+  }
   #detail { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; overflow-y: auto; padding: 20px 10px; }
   #detail .card { max-width: 720px; margin: 0 auto; }
   .scanbox { position: relative; max-width: 420px; margin: 0 auto; }
@@ -205,7 +221,7 @@ function renderList(ev) {
     <button class="btn sub small" id="bankIn">振込明細を取り込む</button>
     <button class="btn sub small" id="csv">CSVダウンロード</button>
   </div>
-  <div class="tablewrap"><table class="list">
+  <div class="tablewrap"><table class="list applist">
     <tr><th>申込日</th><th>氏名</th><th>人数</th><th>支払い</th><th>区分</th><th>備考</th><th>入場</th></tr>
     ${rows.map(a => {
       const t = ticketsOf(a.id);
@@ -293,6 +309,7 @@ function openDetail(id) {
       ${!a.paid && a.state !== '取消' && a.pay === 'square' && a.sq_order_id ? `<button class="btn" id="dsq">Squareで支払いを確認</button>` : ''}
       ${!a.paid && a.state !== '取消' && a.amount > 0 ? `<button class="btn sub" id="drelink">決済URLを作り直してメールで送る</button>` : ''}
       ${!a.paid && a.state !== '取消' ? `<button class="btn ok" id="dpay">支払い確認（現金など）</button>` : ''}
+      <button class="btn danger small" id="ddel">削除</button>
       ${a.mail && a.state !== '取消' ? `<button class="btn sub" id="dmail">案内メールを再送する</button>` : ''}
       ${a.state !== '取消' ? `<button class="btn danger" id="dcancel">この申込を取り消す</button>` : ''}
     </div>
@@ -307,6 +324,20 @@ function openDetail(id) {
   document.getElementById('dclose').onclick = () => box.classList.add('hidden');
   const g = i => document.getElementById(i);
   if (g('dpay')) g('dpay').onclick = () => confirmPay(a.id);
+  g('ddel').onclick = () => {
+    const box = document.createElement('div');
+    box.className = 'alert bad'; box.id = 'delAsk';
+    box.innerHTML = `<b>本当に削除しますか？</b><br>${esc(a.name)} 様（${esc(a.id)}・${a.seats}名）の申込とQRコードを完全に消します。元に戻せません。<br>
+      <button class="btn danger" id="delYes" style="margin-top:8px">削除する</button> <button class="btn gray" id="delNo" style="margin-top:8px">やめる</button>`;
+    const old = g('delAsk'); if (old) old.remove();
+    g('ddel').after(box);
+    g('delNo').onclick = () => box.remove();
+    g('delYes').onclick = async () => {
+      g('delYes').disabled = true;
+      try { await adm('deleteApp', { id: a.id }); document.getElementById('detail').classList.add('hidden'); await reload(); toast('削除しました'); }
+      catch (e) { toast(e.message, true); g('delYes').disabled = false; }
+    };
+  };
   if (g('dsq')) g('dsq').onclick = async () => {
     try { const r = await adm('sqCheck', { id: a.id }); await reload(); openDetail(a.id); toast(r.paid ? '支払いを確認しました（参加確定メールを送りました）' : 'まだ支払われていません', !r.paid); } catch (e) { toast(e.message, true); }
   };
@@ -614,6 +645,7 @@ function previewMail(ev, paidMail) {
   const f = s => String(s || '').replace(/\{[^}]+\}/g, k => map[k] !== undefined ? map[k] : k);
   let body = f(paidMail ? ev.paidBody : ev.mailBody);
   if (ev.memberOn) body += `\n\n────────────\nZen会員のご案内\n${ev.memberText || ''}\n${ev.memberURL ? '会員登録：' + ev.memberURL : '詳しいご案内は追ってお送りします。'}`;
+  if ((ev.notice || '').trim()) body += `\n\n────────────\n【当日のお知らせ】\n${ev.notice.trim()}`;
   body += `\n\n────────────\n【お問い合わせ先】\n${ev.contactText || ev.contact || ''}\n────────────\n${ev.signature || (ev.issuer || '') + '\n' + (ev.issuerAddr || '')}`;
   return `件名：${f(paidMail ? ev.paidSubj : ev.mailSubj)}\n\n${body}`;
 }
@@ -655,8 +687,9 @@ function renderSetup(ev) {
     <label class="f">受付状態</label><select name="status">${['準備中', '受付中', '受付終了'].map(s => `<option${ev.status === s ? ' selected' : ''}>${s}</option>`).join('')}</select>
     <p>${ev.is_main ? '<span class="tag kaki">メイン</span> 申込ページで最初に表示されます' : '<button type="button" class="btn sub small" id="mkMain">この会をメインにする</button>'}</p>
     ${inp('title', 'タイトル')}
-    <div class="row2">${inp('date', '開催日（この日から当日料金）', 'date')}${inp('deadline', '申込締切日', 'date')}${inp('open', '開場時間', 'time')}${inp('start', '開演時間', 'time')}${inp('cap', '定員（人数。子どもも含む）', 'number', 'min="0"')}${inp('max_seats', '1回の申込の最大人数', 'number', 'min="1" max="30"')}</div>
+    <div class="row2">${inp('date', '開催日（この日から当日料金）', 'date')}${inp('deadline', '申込締切日', 'date')}${inp('open', '開場時間', 'time')}${inp('start', '開演時間', 'time')}${inp('end', '終演時間（予定）', 'time')}${inp('cap', '定員（人数。子どもも含む）', 'number', 'min="0"')}${inp('max_seats', '1回の申込の最大人数', 'number', 'min="1" max="30"')}</div>
     ${inp('venue', '会場')}
+    ${ta('notice', '当日のお知らせ（即売会など。すべてのメールと申込ページに出ます。空欄なら出ません）', 4)}
     <h3>料金区分</h3>
     <p class="note">0円の区分も人数は数えます（定員・準備のため）。「種類」は同伴チェックに使います。</p>
     <table class="list" id="tierTbl"><tr><th>区分名</th><th>前売</th><th>当日</th><th>種類</th><th></th></tr>
@@ -753,7 +786,7 @@ function renderSetup(ev) {
   g('sf').onsubmit = async e => {
     e.preventDefault();
     const f = e.target, o = { event_id: ev.event_id };
-    ['status', 'title', 'date', 'deadline', 'open', 'start', 'cap', 'max_seats', 'venue', 'cashNote', 'bank', 'qLabel', 'url', 'msg', 'tags',
+    ['status', 'title', 'date', 'deadline', 'open', 'start', 'end', 'notice', 'cap', 'max_seats', 'venue', 'cashNote', 'bank', 'qLabel', 'url', 'msg', 'tags',
       'mailFrom', 'replyTo', 'bccTo', 'mailSubj', 'mailBody', 'paidSubj', 'paidBody', 'remindSubj', 'remindBody', 'contact', 'signature', 'faq',
       'holdHours', 'remindDays', 'issuer', 'issuerAddr', 'invoiceNo', 'memberText', 'memberURL'].forEach(k => { o[k] = f[k].value.trim(); });
     o.pays = [...f.querySelectorAll('[name=pays]:checked')].map(i => i.value);
