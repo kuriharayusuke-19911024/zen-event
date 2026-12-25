@@ -27,7 +27,8 @@ var SHEETS = {
     'gender', 'age', 'seats', 'comps', 'member', 'join', 'source', 'sourceOther', 'question',
     'pay', 'amount', 'paid', 'paid_at', 'paid_by', 'receipt_needed', 'receipt_to', 'receipt_note', 'receipt_no', 'receipt_issued_at',
     'cat', 'maker', 'note', 'cancelled_at',
-    'counts', 'price_type', 'teen_ok', 'sq_link_id', 'sq_order_id', 'sq_url', 'sq_err', 'reminded_at'],
+    'counts', 'price_type', 'teen_ok', 'sq_link_id', 'sq_order_id', 'sq_url', 'sq_err', 'reminded_at',
+    'prefecture'],   // ※列は必ず末尾に足す（既存の順番を変えない）
   tickets: ['ticket_id', 'application_id', 'event_id', 'seat_no', 'holder', 'used_at', 'state', 'count', 'used_count'],
   mails: ['sent_at', 'application_id', 'event_id', 'kind', 'to', 'subject', 'body', 'receipt_no', 'result']
 };
@@ -36,6 +37,17 @@ var PAY_LABEL = { square: 'クレジットカード等（Square）', cash: '現�
 var CATS = ['未分類', '一般', 'Zen関係者', '石川先生関係', '出版社関係', '生産者関係'];
 var STATUSES = ['準備中', '受付中', '受付終了'];
 var VIAS = ['当日受付', '電話', '店頭', 'メール', 'LINE・SNS', 'その他'];
+// 申込フォームの選択肢（common.js と同じ内容にする）
+var AGES = ['10代', '20代', '30代', '40代', '50代', '60代', '70代以上'];
+var MEMBERS = ['会員', '非会員', 'わからない'];
+var SOURCES = ['Zen店頭', 'Instagram', 'X', '出版社', '生産者から', '知人の紹介', 'その他'];
+var PREFS = ['北海道', '青森県', '岩手県', '宮城県', '秋田県', '山形県', '福島県',
+  '茨城県', '栃木県', '群馬県', '埼玉県', '千葉県', '東京都', '神奈川県',
+  '新潟県', '富山県', '石川県', '福井県', '山梨県', '長野県', '岐阜県', '静岡県', '愛知県',
+  '三重県', '滋賀県', '京都府', '大阪府', '兵庫県', '奈良県', '和歌山県',
+  '鳥取県', '島根県', '岡山県', '広島県', '山口県',
+  '徳島県', '香川県', '愛媛県', '高知県',
+  '福岡県', '佐賀県', '長崎県', '熊本県', '大分県', '宮崎県', '鹿児島県', '沖縄県', '海外・その他'];
 var BOOL_COLS = { is_main: 1, memberOn: 1, paid: 1, receipt_needed: 1, requireAdult: 1, teen_ok: 1 };
 var NUM_COLS = { fee: 1, cap: 1, max_seats: 1, seats: 1, amount: 1, seat_no: 1, remindDays: 1, holdHours: 1, count: 1, used_count: 1 };
 var JSON_COLS = { pays: 1, comps: 1, source: 1, tiers: 1, counts: 2 };   // 2 = オブジェクト
@@ -208,6 +220,7 @@ function readAll_(name) {
   return vals.map(function (row, i) {
     var o = { _row: i + 2 };
     head.forEach(function (h, j) { o[h] = decode_(h, row[j]); });
+    if (name === 'applications' && o.prefecture === undefined) o.prefecture = '';   // 列を足す前のシート
     return o;
   });
 }
@@ -404,7 +417,16 @@ function buildApp_(ev, f, opt) {
       if (!str_(f[k])) throw new Error('必須の項目が入力されていません');
     });
     if (!f.agree) throw new Error('キャンセル・返金についての同意が必要です');
+    // お客さまの申込のみ必須（代理入力は任意のまま）
+    var miss = [];
+    if (PREFS.indexOf(str_(f.prefecture, 20)) < 0) miss.push('都道府県');
+    if (AGES.indexOf(str_(f.age, 10)) < 0) miss.push('年代');
+    if (MEMBERS.indexOf(str_(f.member, 10)) < 0) miss.push('Zenの会員ですか');
+    if (!(Array.isArray(f.source) ? f.source : []).some(function (s) { return SOURCES.indexOf(str_(s, 20)) >= 0; })) miss.push('このイベントをどこで知りましたか');
+    if (miss.length) throw new Error('「' + miss.join('」「') + '」を選んでください');
   }
+  var pref = str_(f.prefecture, 20);
+  if (PREFS.indexOf(pref) < 0) pref = '';   // 一覧にない値は保存しない
   if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) throw new Error('メールアドレスの形式が正しくありません');
   var comps = (f.comps || []).slice(0, seats - 1).map(function (c) { return str_(c, 60); }).filter(String);
   var free = pay === 'free' || c.amount === 0;
@@ -414,7 +436,7 @@ function buildApp_(ev, f, opt) {
     event_id: ev.event_id, token: randStr_(16, 'abcdefghijkmnpqrstuvwxyz23456789'), state: '有効', created_at: nowIso_(),
     via: opt.proxy ? '代理入力・' + (VIAS.indexOf(f.via) >= 0 ? f.via : 'その他') : '',
     name: name, kana: str_(f.kana, 60), zip: str_(f.zip, 10), addr: str_(f.addr, 200), tel: str_(f.tel, 30), mail: mail,
-    gender: str_(f.gender, 10), age: str_(f.age, 10), seats: seats, comps: comps,
+    gender: str_(f.gender, 10), age: str_(f.age, 10), prefecture: pref, seats: seats, comps: comps,
     member: str_(f.member, 10), join: str_(f.join, 20),
     source: (f.source || []).map(function (s) { return str_(s, 20); }).slice(0, 10), sourceOther: str_(f.sourceOther, 200),
     question: str_(f.question, 2000),
@@ -547,7 +569,7 @@ function receiptHtml_(ev, app) {
   var ds = Utilities.formatDate(d, 'Asia/Tokyo', 'yyyy年M月d日');
   function esc(s) { return String(s || '').replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   return '<html><head><meta charset="utf-8"><style>body{font-family:sans-serif;padding:40px;color:#222}h1{text-align:center;letter-spacing:.5em;border-bottom:3px double #333;padding-bottom:8px}' +
-    '.amt{font-size:28px;border:2px solid #333;padding:12px;text-align:center;margin:24px 0}table{width:100%;border-collapse:collapse}td{padding:6px;border-bottom:1px solid #ccc}.r{text-align:right}</style></head><body>' +
+    '.amt{font-size:28px;border:2px solid #333;padding:12px;text-align:center;margin:24px 0}table{width:100%;border-collapse:collapse}td{padding:6px;border-bottom:1px solid #ccc}.r{text-align:right}table.iss{width:auto}table.iss td{border:none;padding:1px 0}</style></head><body>' +
     '<h1>領収書</h1><p class="r">No. ' + esc(app.receipt_no) + '<br>' + ds + '</p>' +
     '<p style="font-size:20px">' + esc(to) + '</p>' +
     '<div class="amt">金額　' + esc(yen_(app.amount)) + '（税込）</div>' +
@@ -555,7 +577,46 @@ function receiptHtml_(ev, app) {
     '<tr><td>内訳</td><td>' + esc(ev.title) + '　参加費' + receiptLines_(ev, app).map(esc).join('<br>') + '</td></tr>' +
     '<tr><td>内消費税等（10%）</td><td>' + esc(yen_(tax)) + '</td></tr></table>' +
     '<p>上記の金額を正に領収いたしました。</p>' +
-    '<p class="r">' + esc(ev.issuer) + '<br>' + esc(ev.issuerAddr) + '<br>登録番号 ' + esc(ev.invoiceNo) + '</p></body></html>';
+    issuerBlock_(ev, esc) + '</body></html>';
+}
+
+/**
+ * 発行者の住所・連絡先を行に分ける。
+ * 「〒630-8115 奈良市… ／ TEL 0742-93-6611」→ ['〒630-8115', '奈良市…', 'TEL 0742-93-6611']
+ * 電話番号が見つからないときは、今まで通り1行のまま返す。
+ */
+function issuerLines_(addr) {
+  var s = String(addr || '').replace(/\r?\n/g, ' ').trim();
+  if (!s) return [];
+  var m = s.match(/((?:TEL|Tel|tel|ＴＥＬ|電話番号|電話|☎)[\s　]*[:：.]?[\s　]*)?(?<![\d\-‐－−ー〒])(0\d{1,4}[-‐－−ー]\d{1,4}[-‐－−ー]\d{3,4}|0\d{9,10})(?![\d\-‐－−ー])/);
+  if (!m) return [s];
+  var sep = /[\s　]*[／\/｜|,，、・]?[\s　]*$/;
+  var head = s.slice(0, m.index).replace(sep, '');
+  var tail = s.slice(m.index + m[0].length).replace(/^[\s　]*[／\/｜|,，、・]?[\s　]*/, '');
+  var lines = [];
+  if (head) {
+    var z = head.match(/^(〒[\s　]*\d{3}[-‐－−ー]?\d{4})[\s　]+(.+)$/);
+    if (z) lines.push(z[1], z[2]); else lines.push(head);
+  }
+  lines.push(m[0].trim());
+  if (tail) lines.push(tail);
+  return lines;
+}
+
+/** 領収書いちばん下の発行者ブロック（右揃え。GASのPDF変換でも効くよう align 属性＋インライン style を併用） */
+function issuerBlock_(ev, esc) {
+  // wrap=true は、とても長い行（独自の文言など）だけ。ページからはみ出さないよう折り返しを許す
+  var cell = function (html, style, wrap) {
+    return '<tr><td align="right"' + (wrap ? '' : ' nowrap') + ' style="text-align:right;white-space:' + (wrap ? 'normal' : 'nowrap') +
+      ';border:none;padding:1px 0;line-height:1.7;' + (style || '') + '">' + html + '</td></tr>';
+  };
+  var rows = '';
+  if (ev.issuer) rows += cell(esc(ev.issuer), 'font-size:16px;font-weight:bold;padding-bottom:4px', String(ev.issuer).length > 40);
+  issuerLines_(ev.issuerAddr).forEach(function (l) { rows += cell(esc(l), 'font-size:13px', l.length > 48); });
+  if (ev.invoiceNo) rows += cell('登録番号 ' + esc(ev.invoiceNo), 'font-size:13px');
+  return '<div align="right" class="issuer" style="text-align:right;margin-top:36px">' +
+    '<table align="right" class="iss" cellpadding="0" cellspacing="0" style="width:auto;border-collapse:collapse;margin-left:auto">' + rows + '</table></div>' +
+    '<div style="clear:both"></div>';
 }
 
 function receiptLines_(ev, app) {

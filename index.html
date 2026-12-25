@@ -117,23 +117,25 @@ function showForm() {
     <label class="f req">メールアドレス</label><input type="email" name="mail" autocomplete="email" autocapitalize="off" value="${esc(d.mail || '')}">
     <p class="note">お支払いのご案内と入場用QRコードをお送りします。</p>
 
-    <details style="margin-top:14px"${d.zip || d.addr || d.gender || d.age || d.member || (d.source || []).length || d.question ? ' open' : ''}><summary>アンケート（任意）</summary>
+    <label class="f req">都道府県（どちらからお越しですか）</label><select name="prefecture"><option value="">選択してください</option>${PREFS.map(x => `<option${d.prefecture === x ? ' selected' : ''}>${x}</option>`).join('')}</select>
+    <label class="f req">年代</label><select name="age"><option value="">選択してください</option>${AGES.map(x => `<option${d.age === x ? ' selected' : ''}>${x}</option>`).join('')}</select>
+    <label class="f req">Zenの会員ですか</label>
+    <div class="chips">${MEMBERS.map(x => `<label><input type="radio" name="member" value="${x}"${d.member === x ? ' checked' : ''}>${x}</label>`).join('')}</div>
+    <div id="joinBox" class="hidden">
+      <div class="alert info" style="margin-top:10px">${esc(ev.memberText || '')}</div>
+      <label class="f">Zenの会員になりますか？</label>
+      <div class="chips">${['会員登録したい', '詳しい案内がほしい', '今回はしない'].map(x => `<label><input type="radio" name="join" value="${x}"${d.join === x ? ' checked' : ''}>${x}</label>`).join('')}</div>
+    </div>
+    <label class="f req">このイベントをどこで知りましたか（複数可）</label>
+    <div class="chips">${SOURCES.map(x => `<label><input type="checkbox" name="source" value="${x}"${(d.source || []).includes(x) ? ' checked' : ''}>${x}</label>`).join('')}</div>
+    <input type="text" name="sourceOther" placeholder="「その他」の内容（任意）" style="margin-top:8px" value="${esc(d.sourceOther || '')}">
+
+    <details style="margin-top:14px"${d.zip || d.addr || d.gender || d.question ? ' open' : ''}><summary>アンケート（任意）</summary>
       <div class="row2">
         <div><label class="f">郵便番号</label><input type="text" name="zip" inputmode="numeric" autocomplete="postal-code" value="${esc(d.zip || '')}"></div>
-        <div><label class="f">年代</label><select name="age"><option value="">選択してください</option>${['10代', '20代', '30代', '40代', '50代', '60代', '70代以上'].map(x => `<option${d.age === x ? ' selected' : ''}>${x}</option>`).join('')}</select></div>
+        <div><label class="f">性別</label><select name="gender"><option value="">選択してください</option>${['女性', '男性', 'その他', '回答しない'].map(x => `<option${d.gender === x ? ' selected' : ''}>${x}</option>`).join('')}</select></div>
       </div>
       <label class="f">住所</label><input type="text" name="addr" autocomplete="street-address" value="${esc(d.addr || '')}">
-      <label class="f">性別</label><select name="gender"><option value="">選択してください</option>${['女性', '男性', 'その他', '回答しない'].map(x => `<option${d.gender === x ? ' selected' : ''}>${x}</option>`).join('')}</select>
-      <label class="f">Zenの会員ですか</label>
-      <div class="chips">${['会員', '非会員', 'わからない'].map(x => `<label><input type="radio" name="member" value="${x}"${d.member === x ? ' checked' : ''}>${x}</label>`).join('')}</div>
-      <div id="joinBox" class="hidden">
-        <div class="alert info" style="margin-top:10px">${esc(ev.memberText || '')}</div>
-        <label class="f">Zenの会員になりますか？</label>
-        <div class="chips">${['会員登録したい', '詳しい案内がほしい', '今回はしない'].map(x => `<label><input type="radio" name="join" value="${x}"${d.join === x ? ' checked' : ''}>${x}</label>`).join('')}</div>
-      </div>
-      <label class="f">このイベントをどこで知りましたか（複数可）</label>
-      <div class="chips">${['Zen店頭', 'Instagram', 'X', '出版社', '生産者から', '知人の紹介', 'その他'].map(x => `<label><input type="checkbox" name="source" value="${x}"${(d.source || []).includes(x) ? ' checked' : ''}>${x}</label>`).join('')}</div>
-      <input type="text" name="sourceOther" placeholder="その他の内容" style="margin-top:8px" value="${esc(d.sourceOther || '')}">
       <label class="f">${esc(ev.qLabel || 'ご質問')}</label>
       <textarea name="question">${esc(d.question || '')}</textarea>
     </details>
@@ -188,7 +190,7 @@ function readForm(f) {
   return {
     counts: readCounts(f), teen_ok: f.teen_ok.checked,
     name: v('name'), kana: v('kana'), zip: v('zip'), addr: v('addr'), tel: v('tel'), mail: v('mail'),
-    gender: v('gender'), age: v('age'),
+    gender: v('gender'), age: v('age'), prefecture: v('prefecture'),
     member: r('member'), join: memberOpen ? r('join') : '',
     source: [...f.querySelectorAll('[name=source]:checked')].map(i => i.value), sourceOther: v('sourceOther'),
     question: v('question'), pay: r('pay'),
@@ -207,6 +209,12 @@ function toConfirm(f) {
   if (!d.mail) errs.push('メールアドレス');
   if (d.pay === 'bank' && !d.kana) errs.push('ふりがな（銀行振込の場合）');
   let msg = errs.length ? `「${errs.join('」「')}」を入力してください。` : '';
+  const sel = [];
+  if (!PREFS.includes(d.prefecture)) sel.push('都道府県');
+  if (!AGES.includes(d.age)) sel.push('年代');
+  if (!MEMBERS.includes(d.member)) sel.push('Zenの会員ですか');
+  if (!d.source.some(x => SOURCES.includes(x))) sel.push('このイベントをどこで知りましたか');
+  if (sel.length) msg += `「${sel.join('」「')}」を選んでください。`;
   if (!c.seats) msg += '参加人数を選んでください。';
   else if (c.seats > (ev.max_seats || 10)) msg += `1回のお申込みは${ev.max_seats}名までです。`;
   msg += ageRuleError(ev, c, d.teen_ok);
@@ -230,7 +238,7 @@ function toConfirm(f) {
     ${row('参加人数', c.lines.map(l => `${l.label} ${l.n}名${l.price ? '（' + yen(l.price) + '×' + l.n + '）' : '（無料）'}`).join('\n'))}
     ${row('参加費 合計', yen(c.amount) + (ev.priceType === 'door' ? '（当日料金）' : ''))}
     ${row('代表者 氏名', d.name)}${row('ふりがな', d.kana)}${row('電話', d.tel)}${row('メール', d.mail)}
-    ${row('郵便番号', d.zip)}${row('住所', d.addr)}${row('性別', d.gender)}${row('年代', d.age)}
+    ${row('都道府県', d.prefecture)}${row('郵便番号', d.zip)}${row('住所', d.addr)}${row('性別', d.gender)}${row('年代', d.age)}
     ${row('Zen会員', d.member)}${row('会員登録', d.join)}
     ${row('知ったきっかけ', d.source.join('、') + (d.sourceOther ? '（' + d.sourceOther + '）' : ''))}
     ${row(ev.qLabel || 'ご質問', d.question)}

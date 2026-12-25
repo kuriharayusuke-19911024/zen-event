@@ -295,7 +295,7 @@ function openDetail(id) {
     ${a.state === '取消' ? '<div class="alert bad">この申込は取り消されています</div>' : ''}
     <dl class="confirm" style="margin-top:12px">
       ${row('申込日時', fmtStamp(a.created_at))}${row('受付方法', a.via || 'Web')}${row('ふりがな', a.kana)}${row('郵便番号', a.zip)}${row('住所', a.addr)}${row('電話', a.tel)}${row('メール', a.mail)}
-      ${row('性別', a.gender)}${row('年代', a.age)}${row('参加人数', bd(ev, a) + (a.price_type === 'door' ? '（当日料金）' : a.price_type === 'pre' ? '（前売）' : ''))}
+      ${row('都道府県', a.prefecture)}${row('性別', a.gender)}${row('年代', a.age)}${row('参加人数', bd(ev, a) + (a.price_type === 'door' ? '（当日料金）' : a.price_type === 'pre' ? '（前売）' : ''))}
       ${row('Zen会員', a.member)}${row('会員登録', a.join)}${row('知ったきっかけ', (a.source || []).join('、') + (a.sourceOther ? '（' + a.sourceOther + '）' : ''))}
       ${row(ev.qLabel || '質問', a.question)}
       ${row('支払い', (a.paid ? '支払済 ' + fmtStamp(a.paid_at) + (a.paid_by ? '（' + a.paid_by + '）' : '') : '未払い') + '・' + PAY_LABEL[a.pay] + '・' + yen(a.amount))}
@@ -365,7 +365,7 @@ function openDetail(id) {
 
 function downloadCsv(ev) {
   const cols = [['申込ID', 'id'], ['状態', 'state'], ['申込日時', a => lt(a.created_at)], ['受付方法', a => a.via || 'Web'], ['氏名', 'name'], ['ふりがな', 'kana'], ['郵便番号', 'zip'], ['住所', 'addr'],
-    ['電話', 'tel'], ['メール', 'mail'], ['性別', 'gender'], ['年代', 'age'], ['人数', 'seats'],
+    ['電話', 'tel'], ['メール', 'mail'], ['都道府県', a => a.prefecture || ''], ['性別', 'gender'], ['年代', 'age'], ['人数', 'seats'],
     ...(ev.tiers || []).map(t => [t.label, a => (a.counts || {})[t.key] || 0]), ['料金', a => a.price_type === 'door' ? '当日' : '前売'],
     ['Zen会員', 'member'], ['会員登録', 'join'],
     ['知ったきっかけ', a => (a.source || []).join('|')], ['その他', 'sourceOther'], ['質問', 'question'], ['支払い方法', a => PAY_LABEL[a.pay]], ['金額', 'amount'], ['支払済', a => a.paid ? '済' : '未'],
@@ -555,6 +555,7 @@ function renderProxy(ev) {
         <div><label class="f">Zen会員</label><select name="member"><option value=""></option>${['会員', '非会員', 'わからない'].map(x => `<option>${x}</option>`).join('')}</select></div>
         <div><label class="f">性別</label><select name="gender"><option value=""></option>${['女性', '男性', 'その他', '回答しない'].map(x => `<option>${x}</option>`).join('')}</select></div>
         <div><label class="f">年代</label><select name="age"><option value=""></option>${['10代', '20代', '30代', '40代', '50代', '60代', '70代以上'].map(x => `<option>${x}</option>`).join('')}</select></div>
+        <div><label class="f">都道府県</label><select name="prefecture"><option value=""></option>${PREFS.map(x => `<option>${x}</option>`).join('')}</select></div>
       </div>
       <label class="f">住所</label><input type="text" name="addr">
       <label class="f">会員登録</label><select name="join"><option value=""></option>${['会員登録したい', '詳しい案内がほしい', '今回はしない'].map(x => `<option>${x}</option>`).join('')}</select>
@@ -593,7 +594,7 @@ function renderProxy(ev) {
     const form = {
       via: v('via'), price_type: f.price_type.value, counts: counts(), paid: pay !== 'square' && f.paid.checked, enterNow: f.enterNow.checked,
       cat: v('cat'), maker: v('maker'), note: v('note'),
-      name: v('name'), kana: v('kana'), tel: v('tel'), zip: v('zip'), mail: v('mail'), addr: v('addr'), gender: v('gender'), age: v('age'),
+      name: v('name'), kana: v('kana'), tel: v('tel'), zip: v('zip'), mail: v('mail'), addr: v('addr'), gender: v('gender'), age: v('age'), prefecture: v('prefecture'),
       member: v('member'), join: v('join'), question: v('question'), pay, receipt_needed: f.receipt_needed.checked,
       receipt_to: v('receipt_to'), receipt_note: v('receipt_note'), sendMail: f.sendMail.checked || pay === 'square', source: [], comps: []
     };
